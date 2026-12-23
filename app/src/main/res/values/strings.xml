@@ -1,0 +1,128 @@
+<resources>
+    <string name="app_name">LiveStreamCatcher</string>
+
+    <!-- Navigation -->
+    <string name="nav_streams">直播列表</string>
+    <string name="nav_favorites">收藏夹</string>
+    <string name="nav_settings">设置</string>
+
+    <!-- Streams Home -->
+    <string name="hero_subtitle">支持 RTMP · RTMPS · HLS · FLV</string>
+    <string name="search_placeholder">搜索名称或地址…</string>
+    <string name="action_add_stream">添加直播源</string>
+    <string name="action_check_all">检测全部</string>
+    <string name="action_checking">正在检测…</string>
+    <string name="action_import_m3u">导入 M3U</string>
+    <string name="action_paste_clipboard">粘贴链接</string>
+    <string name="filter_all">全部</string>
+    <string name="filter_online">在线</string>
+    <string name="filter_favorite">已收藏</string>
+    <string name="stat_total">总计</string>
+    <string name="stat_online">在线</string>
+    <string name="stat_favorites">收藏</string>
+    <string name="stat_offline">离线</string>
+    <string name="sort_label">排序</string>
+    <string name="sort_recent_added">最近添加</string>
+    <string name="sort_recent_played">最近播放</string>
+    <string name="sort_name">名称</string>
+    <string name="sort_status">可用状态</string>
+
+    <!-- Empty states -->
+    <string name="empty_streams_title">还没有保存直播源</string>
+    <string name="empty_streams_desc">点击下方按钮添加你拥有或获授权的 RTMP / RTMPS / HLS / FLV 直播地址，或从其他应用分享链接导入。</string>
+    <string name="empty_filter_title">没有匹配的直播源</string>
+    <string name="empty_filter_desc">尝试更换筛选协议或清空搜索关键词。</string>
+    <string name="empty_favorites_title">暂无收藏的直播源</string>
+    <string name="empty_favorites_desc">在直播列表中点击星标图标，即可将常用直播源固定到这里。</string>
+
+    <!-- Stream status -->
+    <string name="status_unknown">未检测</string>
+    <string name="status_checking">检测中</string>
+    <string name="status_online">在线</string>
+    <string name="status_offline">离线</string>
+
+    <!-- Stream actions -->
+    <string name="action_play_internal">播放</string>
+    <string name="action_play_external">外部播放器</string>
+    <string name="action_check_status">检测状态</string>
+    <string name="action_rename">重命名 / 编辑</string>
+    <string name="action_custom_cover">自定义封面</string>
+    <string name="action_reset_cover">恢复默认封面</string>
+    <string name="action_capture_cover">截取封面</string>
+    <string name="action_copy_url">复制地址</string>
+    <string name="action_share_url">分享地址</string>
+    <string name="action_delete">删除</string>
+    <string name="action_favorite">收藏</string>
+    <string name="action_unfavorite">取消收藏</string>
+    <string name="action_save">保存</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_confirm">确认</string>
+    <string name="action_retry">重试</string>
+    <string name="action_clear">清空</string>
+    <string name="action_undo">撤销</string>
+
+    <!-- Add / Edit Dialog -->
+    <string name="dialog_add_title">添加直播源</string>
+    <string name="dialog_edit_title">编辑直播源</string>
+    <string name="field_stream_name">直播名称</string>
+    <string name="field_stream_name_hint">留空则自动根据域名生成</string>
+    <string name="field_stream_url">直播地址</string>
+    <string name="field_stream_url_hint">rtmp:// / rtmps:// / https://…m3u8 / …flv</string>
+    <string name="field_stream_notes">备注（可选）</string>
+    <string name="field_user_agent">自定义 User-Agent（可选）</string>
+    <string name="helper_load_test_hls">填入公开 HLS 测试源</string>
+    <string name="error_invalid_url">请输入有效的 RTMP、RTMPS、HTTP 或 HTTPS 直播地址</string>
+    <string name="msg_url_copied">已复制直播地址</string>
+    <string name="msg_clipboard_empty">剪贴板中没有检测到有效的直播链接</string>
+    <string name="msg_cover_saved">已更新直播封面</string>
+    <string name="msg_cover_capture_failed">当前帧暂无法截取，请等待画面渲染后重试</string>
+    <string name="msg_no_external_player">未找到可处理该协议的外部播放器</string>
+    <string name="msg_stream_saved">已保存直播源</string>
+    <string name="msg_stream_deleted">已删除「%1$s」</string>
+    <string name="msg_import_result">已成功导入 %1$d 条直播源</string>
+    <string name="msg_import_empty">文件中未找到可识别的直播链接</string>
+    <string name="msg_check_complete">检测完成：%1$d 条在线，%2$d 条离线</string>
+    <string name="msg_share_received">已收到分享链接，可确认保存</string>
+    <string name="confirm_delete_title">删除直播源？</string>
+    <string name="confirm_delete_desc">确定要删除「%1$s」及其本地封面吗？</string>
+    <string name="chooser_external_player">选择本地播放器</string>
+    <string name="chooser_share_stream">分享直播地址</string>
+
+    <!-- Player Screen -->
+    <string name="player_live_badge">LIVE</string>
+    <string name="player_connecting">正在连接直播流…</string>
+    <string name="player_buffering">缓冲中…</string>
+    <string name="player_error_title">播放连接失败</string>
+    <string name="player_error_hint">请检查直播源是否在线、网络是否畅通，或尝试调用外部播放器。</string>
+    <string name="player_back">返回</string>
+    <string name="player_fullscreen">全屏切换</string>
+    <string name="player_mute">静音</string>
+    <string name="player_unmute">取消静音</string>
+    <string name="player_aspect_fit">适应</string>
+    <string name="player_aspect_zoom">填充</string>
+    <string name="player_play">播放</string>
+    <string name="player_pause">暂停</string>
+    <string name="player_cover_captured">已截取当前画面作为封面</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_playback_section">播放与检测</string>
+    <string name="settings_default_player">点击卡片默认打开方式</string>
+    <string name="settings_player_internal">内置播放器</string>
+    <string name="settings_player_external">外部本地播放器</string>
+    <string name="settings_auto_probe">添加后自动检测可用性</string>
+    <string name="settings_auto_probe_desc">保存新直播源后立即检测网络连通性与延迟</string>
+    <string name="settings_probe_timeout">检测超时时间</string>
+    <string name="settings_probe_timeout_value">%1$d 秒</string>
+    <string name="settings_appearance_section">外观与存储</string>
+    <string name="settings_theme">界面主题</string>
+    <string name="settings_theme_dark">演播室深色</string>
+    <string name="settings_theme_light">明亮模式</string>
+    <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_clear_covers">清理本地封面缓存</string>
+    <string name="settings_clear_covers_desc">当前占用 %1$s</string>
+    <string name="settings_covers_cleared">已清理本地封面缓存</string>
+    <string name="settings_about_section">关于与合规说明</string>
+    <string name="settings_version">版本</string>
+    <string name="settings_compliance_title">独立播放器说明</string>
+    <string name="settings_compliance_desc">LiveStreamCatcher 是独立的本地直播流管理与播放工具，仅支持用户自行添加或系统分享的授权链接。本应用不包含任何针对第三方应用的 Hook、注入或网络拦截功能，不绕过 DRM 或访问控制。</string>
+</resources>

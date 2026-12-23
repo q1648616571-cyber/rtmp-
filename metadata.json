@@ -1,0 +1,6 @@
+{
+  "name": "LiveStreamCatcher",
+  "description": "独立的原生 RTMP/RTMPS/HLS/FLV 直播流管理与播放工具，支持可用性检测、直播截图封面、自定义封面与一键调用本地播放器。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

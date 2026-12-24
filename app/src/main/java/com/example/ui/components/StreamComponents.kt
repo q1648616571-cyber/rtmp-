@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NetworkCheck
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -232,8 +234,11 @@ fun StreamCoverImage(
 @Composable
 fun StreamCard(
     stream: StreamEntity,
+    isRecording: Boolean = false,
+    recordingElapsedText: String? = null,
     onPlayClick: () -> Unit,
     onExternalPlayClick: () -> Unit,
+    onRecordClick: () -> Unit = {},
     onFavoriteClick: () -> Unit,
     onCheckClick: () -> Unit,
     onMoreClick: () -> Unit,
@@ -280,13 +285,41 @@ fun StreamCard(
                         )
                 )
 
-                // Top-left protocol pill
-                ProtocolBadge(
-                    protocol = stream.protocolEnum,
+                // Top-left protocol pill + optional live REC badge
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(10.dp)
-                )
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ProtocolBadge(protocol = stream.protocolEnum)
+                    if (isRecording) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xDD3E161C),
+                            border = BorderStroke(1.dp, com.example.ui.theme.LiveCoral)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(com.example.ui.theme.LiveCoral)
+                                )
+                                Text(
+                                    text = if (!recordingElapsedText.isNullOrBlank()) "REC $recordingElapsedText" else "REC",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = com.example.ui.theme.LiveCoral
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Top-right favorite star button (48.dp touch target)
                 IconButton(
@@ -402,6 +435,21 @@ fun StreamCard(
                     }
 
                     IconButton(
+                        onClick = onRecordClick,
+                        modifier = Modifier.testTag("stream_record_button_${stream.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
+                            contentDescription = if (isRecording) {
+                                stringResource(R.string.action_record_stop)
+                            } else {
+                                stringResource(R.string.action_record_start)
+                            },
+                            tint = if (isRecording) com.example.ui.theme.LiveCoral else com.example.ui.theme.LiveCoral.copy(alpha = 0.8f)
+                        )
+                    }
+
+                    IconButton(
                         onClick = onExternalPlayClick,
                         modifier = Modifier.testTag("stream_external_button_${stream.id}")
                     ) {
@@ -434,6 +482,278 @@ fun StreamCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun StreamGrid2Card(
+    stream: StreamEntity,
+    isRecording: Boolean = false,
+    recordingElapsedText: String? = null,
+    onPlayClick: () -> Unit,
+    onRecordClick: () -> Unit,
+    onFavoriteClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("stream_grid2_card_${stream.id}"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = if (isRecording) 1.25.dp else 1.dp,
+            color = if (isRecording) com.example.ui.theme.LiveCoral.copy(alpha = 0.75f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        onClick = onPlayClick
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            ) {
+                StreamCoverImage(
+                    coverPath = stream.coverPath,
+                    contentDescription = stream.name,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0x55000000), Color.Transparent, Color(0xBB0D1017))
+                            )
+                        )
+                )
+
+                // Top-left protocol / REC pill
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ProtocolBadge(protocol = stream.protocolEnum)
+                    if (isRecording) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xDD3E161C),
+                            border = BorderStroke(0.75.dp, com.example.ui.theme.LiveCoral)
+                        ) {
+                            Text(
+                                text = if (!recordingElapsedText.isNullOrBlank()) "REC $recordingElapsedText" else "REC",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = com.example.ui.theme.LiveCoral,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Top-right favorite star (48.dp touch target)
+                IconButton(
+                    onClick = onFavoriteClick,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .testTag("grid2_fav_${stream.id}")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x990D1017)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (stream.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                            contentDescription = stringResource(R.string.action_favorite),
+                            tint = if (stream.isFavorite) StarGold else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                // Bottom-left status dot pill
+                StatusPill(
+                    status = stream.statusEnum,
+                    latencyMs = stream.latencyMs,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)
+            ) {
+                Text(
+                    text = stream.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 6.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stream.url.removePrefix("https://").removePrefix("http://"),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onRecordClick,
+                        modifier = Modifier.testTag("grid2_rec_${stream.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
+                            contentDescription = if (isRecording) {
+                                stringResource(R.string.action_record_stop)
+                            } else {
+                                stringResource(R.string.action_record_start)
+                            },
+                            tint = com.example.ui.theme.LiveCoral,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onMoreClick,
+                        modifier = Modifier.testTag("grid2_more_${stream.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = stringResource(R.string.action_rename),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StreamGrid3Tile(
+    stream: StreamEntity,
+    isRecording: Boolean = false,
+    onPlayClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dotColor = when (stream.statusEnum) {
+        StreamStatus.ONLINE -> StatusOnlineGreen
+        StreamStatus.OFFLINE -> StatusOfflineRed
+        StreamStatus.CHECKING -> StatusCheckingAmber
+        StreamStatus.UNKNOWN -> StatusUnknownSlate
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .testTag("stream_grid3_tile_${stream.id}"),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = if (isRecording) 1.5.dp else 0.75.dp,
+            color = if (isRecording) com.example.ui.theme.LiveCoral
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        onClick = onPlayClick
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            StreamCoverImage(
+                coverPath = stream.coverPath,
+                contentDescription = stream.name,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0x66000000), Color.Transparent, Color(0xDD0D1017))
+                        )
+                    )
+            )
+
+            // Top-left status dot + protocol tiny label
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (isRecording) com.example.ui.theme.LiveCoral else dotColor)
+                )
+                Text(
+                    text = if (isRecording) "REC" else stream.protocolEnum.displayName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isRecording) com.example.ui.theme.LiveCoral else protocolColor(stream.protocolEnum)
+                )
+            }
+
+            // Top-right more trigger (48.dp hit area)
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .testTag("grid3_more_${stream.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.action_rename),
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            // Bottom title overlay
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 7.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (stream.isFavorite) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = StarGold,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+                Text(
+                    text = stream.name,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -678,7 +998,9 @@ fun DeleteConfirmDialog(
 @Composable
 fun StreamMoreSheet(
     stream: StreamEntity,
+    isRecording: Boolean = false,
     onDismiss: () -> Unit,
+    onRecordToggle: () -> Unit = {},
     onRenameEdit: () -> Unit,
     onCustomCover: () -> Unit,
     onResetCover: () -> Unit,
@@ -731,6 +1053,17 @@ fun StreamMoreSheet(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
 
+            SheetActionItem(
+                icon = if (isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
+                label = if (isRecording) {
+                    stringResource(R.string.action_record_stop)
+                } else {
+                    stringResource(R.string.action_record_start)
+                },
+                tint = com.example.ui.theme.LiveCoral,
+                onClick = { onDismiss(); onRecordToggle() },
+                testTag = "sheet_record_toggle"
+            )
             SheetActionItem(
                 icon = Icons.AutoMirrored.Filled.OpenInNew,
                 label = stringResource(R.string.action_play_external),

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.DefaultPlayerMode
+import com.example.data.GridLayoutMode
 import com.example.data.ThemeMode
 import com.example.data.repository.AppSettings
 import kotlin.math.roundToInt
@@ -50,7 +51,12 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     settings: AppSettings,
     coverCacheSizeText: String,
+    recordingStorageSizeText: String = "0 KB",
+    recordingFileCount: Int = 0,
     onDefaultPlayerModeChange: (DefaultPlayerMode) -> Unit,
+    onLayoutModeChange: (GridLayoutMode) -> Unit = {},
+    onOpenAppInfoClick: () -> Unit = {},
+    onAutoPipChange: (Boolean) -> Unit = {},
     onAutoProbeChange: (Boolean) -> Unit,
     onProbeTimeoutChange: (Int) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
@@ -114,6 +120,35 @@ fun SettingsScreen(
                             maxLines = 1
                         )
                     }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_auto_pip),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_auto_pip_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoEnterPip,
+                        onCheckedChange = onAutoPipChange,
+                        modifier = Modifier.testTag("setting_auto_pip_switch")
+                    )
                 }
 
                 HorizontalDivider(
@@ -197,7 +232,7 @@ fun SettingsScreen(
                         ThemeMode.LIGHT to stringResource(R.string.settings_theme_light),
                         ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system)
                     )
-                    modes.forEachIndexed { idx, (mode, label) ->
+                        modes.forEachIndexed { idx, (mode, label) ->
                         SegmentedButton(
                             selected = settings.themeMode == mode,
                             onClick = { onThemeModeChange(mode) },
@@ -206,6 +241,68 @@ fun SettingsScreen(
                         ) {
                             Text(text = label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
                         }
+                    }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Text(
+                    text = stringResource(R.string.settings_layout_mode),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val layouts = listOf(
+                        GridLayoutMode.GRID_2 to "双排",
+                        GridLayoutMode.GRID_3 to "九宫格",
+                        GridLayoutMode.LIST to "单列"
+                    )
+                    layouts.forEachIndexed { idx, (mode, label) ->
+                        SegmentedButton(
+                            selected = settings.gridLayoutMode == mode,
+                            onClick = { onLayoutModeChange(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = layouts.size),
+                            modifier = Modifier.testTag("setting_layout_${mode.name.lowercase()}")
+                        ) {
+                            Text(text = label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_battery_hint_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_battery_hint_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenAppInfoClick,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .testTag("setting_open_app_info_button")
+                    ) {
+                        Text(stringResource(R.string.settings_open_app_info), maxLines = 1)
                     }
                 }
 
@@ -250,6 +347,29 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.size(4.dp))
                         Text(stringResource(R.string.action_clear))
                     }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.settings_recordings_storage),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.settings_recordings_storage_desc,
+                            recordingFileCount,
+                            recordingStorageSizeText
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

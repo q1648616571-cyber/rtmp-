@@ -1,7 +1,15 @@
 package com.example
 
+import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -21,9 +29,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -66,17 +79,22 @@ import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.StreamMoreSheet
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.PlayerScreen
+import com.example.ui.screens.RecordingsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StreamsScreen
 import com.example.ui.state.MainViewModel
 import com.example.ui.state.UiEvent
+import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.LiveStreamCatcherTheme
 import com.example.util.ExternalPlayerLauncher
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val ROUTE_STREAMS = "streams"
 private const val ROUTE_FAVORITES = "favorites"
+private const val ROUTE_RECORDINGS = "recordings"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_PLAYER = "player/{streamId}"
+private const val ROUTE_PLAYER_LOCAL = "player_local/{recordingId}"
 
 private data class NavDestination(
     val route: String,
@@ -89,6 +107,16 @@ private data class NavDestination(
 class MainActivity : ComponentActivity() {
 
     private var mainViewModel: MainViewModel? = null
+    private val pipModeState = MutableStateFlow(false)
+
+    @Volatile
+    var isPlayerActive: Boolean = false
+
+    @Volatile
+    var isPlayerPlaying: Boolean = false
+
+    @Volatile
+    var autoEnterPipEnabled: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +125,7 @@ class MainActivity : ComponentActivity() {
         val app = application as LiveStreamApp
         val factory = MainViewModel.Factory(
             streamRepository = app.container.streamRepository,
+            recordingRepository = app.container.recordingRepository,
             preferencesRepository = app.container.preferencesRepository,
             probeService = app.container.streamProbeService,
             appContext = applicationContext
@@ -106,13 +135,27 @@ class MainActivity : ComponentActivity() {
             val vm: MainViewModel = viewModel(factory = factory)
             mainViewModel = vm
             val uiState by vm.uiState.collectAsStateWithLifecycle()
+            val isInPipMode by pipModeState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(uiState.settings.autoEnterPip) {
+                autoEnterPipEnabled = uiState.settings.autoEnterPip
+            }
 
             LaunchedEffect(Unit) {
                 extractIntentText(intent)?.let { vm.handleIncomingText(it) }
+                if (intent?.getBooleanExtra(EXTRA_AUTO_RESUME_RECORDINGS, false) == true) {
+                    vm.resumePendingRecordings()
+                }
             }
 
             LiveStreamCatcherTheme(themeMode = uiState.settings.themeMode) {
-                LiveStreamCatcherRoot(viewModel = vm)
+                LiveStreamCatcherRoot(
+                    viewModel = vm,
+                    isInPipMode = isInPipMode,
+                    onRequestEnterPip = { enterPipWindow() },
+                    onPlayerActiveChange = { isPlayerActive = it },
+                    onPlayerPlayingChange = { isPlayerPlaying = it }
+                )
             }
         }
     }
@@ -121,6 +164,44 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractIntentText(intent)?.let { mainViewModel?.handleIncomingText(it) }
+        if (intent.getBooleanExtra(EXTRA_AUTO_RESUME_RECORDINGS, false)) {
+            mainViewModel?.resumePendingRecordings()
+        }
+    }
+
+    companion object {
+        const val EXTRA_AUTO_RESUME_RECORDINGS = "extra_auto_resume_recordings"
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isPlayerActive && isPlayerPlaying && autoEnterPipEnabled) {
+            enterPipWindow()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipModeState.value = isInPictureInPictureMode
+    }
+
+    fun enterPipWindow(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            return try {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            } catch (_: Exception) {
+                false
+            }
+        }
+        return false
     }
 
     private fun extractIntentText(intent: Intent?): String? {
@@ -134,15 +215,28 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
+private fun LiveStreamCatcherRoot(
+    viewModel: MainViewModel,
+    isInPipMode: Boolean,
+    onRequestEnterPip: () -> Boolean,
+    onPlayerActiveChange: (Boolean) -> Unit,
+    onPlayerPlayingChange: (Boolean) -> Unit
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeRecordings by viewModel.activeRecordings.collectAsStateWithLifecycle()
+    val recordings by viewModel.recordings.collectAsStateWithLifecycle()
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_STREAMS
-    val isPlayerRoute = currentRoute.startsWith("player/")
+    val isPlayerRoute = currentRoute.startsWith("player/") || currentRoute.startsWith("player_local/")
+
+    LaunchedEffect(isPlayerRoute) {
+        onPlayerActiveChange(isPlayerRoute)
+        if (!isPlayerRoute) onPlayerPlayingChange(false)
+    }
 
     // Dialog / sheet state
     var showAddEditDialog by remember { mutableStateOf(false) }
@@ -152,6 +246,33 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
     var moreSheetStream by remember { mutableStateOf<StreamEntity?>(null) }
     var deleteDialogStream by remember { mutableStateOf<StreamEntity?>(null) }
     var pendingCoverStreamId by remember { mutableLongStateOf(-1L) }
+    var pendingRecordStream by remember { mutableStateOf<StreamEntity?>(null) }
+
+    // Runtime notification permission flow (Android 13+) for background recording notifications
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        pendingRecordStream?.let { target ->
+            viewModel.toggleBackgroundRecording(target)
+        }
+        pendingRecordStream = null
+    }
+
+    val requestRecordToggle: (StreamEntity) -> Unit = { stream ->
+        if (activeRecordings.containsKey(stream.id)) {
+            viewModel.toggleBackgroundRecording(stream)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingRecordStream = stream
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.toggleBackgroundRecording(stream)
+        }
+    }
 
     // Zero-permission Photo Picker for custom cover images
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -215,6 +336,13 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                 testTag = "nav_favorites"
             ),
             NavDestination(
+                route = ROUTE_RECORDINGS,
+                labelRes = R.string.nav_recordings,
+                selectedIcon = Icons.Filled.VideoLibrary,
+                unselectedIcon = Icons.Outlined.VideoLibrary,
+                testTag = "nav_recordings"
+            ),
+            NavDestination(
                 route = ROUTE_SETTINGS,
                 labelRes = R.string.nav_settings,
                 selectedIcon = Icons.Filled.Settings,
@@ -245,8 +373,16 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
         }
     }
 
+    val navigateToTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(ROUTE_STREAMS) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 700.dp && !isPlayerRoute
+        val useRail = maxWidth >= 700.dp && !isPlayerRoute && !isInPipMode
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (useRail) {
@@ -258,20 +394,15 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                         val selected = currentRoute == dest.route
                         NavigationRailItem(
                             selected = selected,
-                            onClick = {
-                                navController.navigate(dest.route) {
-                                    popUpTo(ROUTE_STREAMS) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTab(dest.route) },
                             icon = {
-                                Icon(
-                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                    contentDescription = stringResource(dest.labelRes)
+                                NavIconWithBadge(
+                                    dest = dest,
+                                    selected = selected,
+                                    activeRecCount = activeRecordings.size
                                 )
                             },
-                            label = { Text(stringResource(dest.labelRes)) },
+                            label = { Text(stringResource(dest.labelRes), maxLines = 1) },
                             modifier = Modifier.testTag(dest.testTag)
                         )
                     }
@@ -281,16 +412,18 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
             Scaffold(
                 modifier = Modifier.weight(1f),
                 containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = if (isPlayerRoute) {
+                contentWindowInsets = if (isPlayerRoute || isInPipMode) {
                     WindowInsets(0, 0, 0, 0)
                 } else {
                     WindowInsets.safeDrawing
                 },
                 snackbarHost = {
-                    SnackbarHost(hostState = snackbarHostState)
+                    if (!isInPipMode) SnackbarHost(hostState = snackbarHostState)
                 },
                 floatingActionButton = {
-                    if (!isPlayerRoute && (currentRoute == ROUTE_STREAMS || currentRoute == ROUTE_FAVORITES)) {
+                    if (!isPlayerRoute && !isInPipMode &&
+                        (currentRoute == ROUTE_STREAMS || currentRoute == ROUTE_FAVORITES)
+                    ) {
                         FloatingActionButton(
                             onClick = {
                                 editingStream = null
@@ -310,7 +443,7 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                     }
                 },
                 bottomBar = {
-                    if (!isPlayerRoute && !useRail) {
+                    if (!isPlayerRoute && !isInPipMode && !useRail) {
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface,
                             windowInsets = WindowInsets.navigationBars
@@ -319,20 +452,15 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                                 val selected = currentRoute == dest.route
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = {
-                                        navController.navigate(dest.route) {
-                                            popUpTo(ROUTE_STREAMS) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
+                                    onClick = { navigateToTab(dest.route) },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
+                                        NavIconWithBadge(
+                                            dest = dest,
+                                            selected = selected,
+                                            activeRecCount = activeRecordings.size
                                         )
                                     },
-                                    label = { Text(stringResource(dest.labelRes)) },
+                                    label = { Text(stringResource(dest.labelRes), maxLines = 1) },
                                     modifier = Modifier.testTag(dest.testTag)
                                 )
                             }
@@ -350,9 +478,12 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                     composable(ROUTE_STREAMS) {
                         StreamsScreen(
                             uiState = uiState,
+                            activeRecordings = activeRecordings,
+                            onOpenRecordingsTab = { navigateToTab(ROUTE_RECORDINGS) },
                             onSearchQueryChange = viewModel::onSearchQueryChanged,
                             onFilterSelect = viewModel::onFilterSelected,
                             onSortSelect = viewModel::onSortOrderSelected,
+                            onLayoutModeSelect = viewModel::setGridLayoutMode,
                             onCheckAllClick = viewModel::probeAllStreams,
                             onPasteClick = {
                                 val text = ExternalPlayerLauncher.readClipboardText(context)
@@ -387,6 +518,7 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                             },
                             onStreamPlayClick = handlePrimaryPlay,
                             onStreamExternalClick = openExternalPlayer,
+                            onStreamRecordClick = requestRecordToggle,
                             onStreamFavoriteClick = viewModel::toggleFavorite,
                             onStreamCheckClick = viewModel::probeSingleStream,
                             onStreamMoreClick = { moreSheetStream = it }
@@ -396,19 +528,55 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                     composable(ROUTE_FAVORITES) {
                         FavoritesScreen(
                             favoriteStreams = uiState.favoriteStreams,
+                            layoutMode = uiState.settings.gridLayoutMode,
+                            activeRecordings = activeRecordings,
                             onStreamPlayClick = handlePrimaryPlay,
                             onStreamExternalClick = openExternalPlayer,
+                            onStreamRecordClick = requestRecordToggle,
                             onStreamFavoriteClick = viewModel::toggleFavorite,
                             onStreamCheckClick = viewModel::probeSingleStream,
                             onStreamMoreClick = { moreSheetStream = it }
                         )
                     }
 
+                    composable(ROUTE_RECORDINGS) {
+                        LaunchedEffect(Unit) {
+                            viewModel.refreshRecordingStorageSize()
+                        }
+                        RecordingsScreen(
+                            activeRecordings = activeRecordings,
+                            recordings = recordings,
+                            storageSizeText = uiState.recordingStorageSizeText,
+                            onStopStreamRecording = viewModel::stopBackgroundRecording,
+                            onStopAllClick = viewModel::stopAllRecordings,
+                            onPlayRecording = { rec ->
+                                navController.navigate("player_local/${rec.id}")
+                            },
+                            onExportRecording = viewModel::exportRecording,
+                            onShareRecording = viewModel::shareRecording,
+                            onDeleteRecording = viewModel::deleteRecording
+                        )
+                    }
+
                     composable(ROUTE_SETTINGS) {
+                        LaunchedEffect(Unit) {
+                            viewModel.refreshRecordingStorageSize()
+                        }
                         SettingsScreen(
                             settings = uiState.settings,
                             coverCacheSizeText = uiState.coverCacheSizeText,
+                            recordingStorageSizeText = uiState.recordingStorageSizeText,
+                            recordingFileCount = uiState.recordingFileCount,
                             onDefaultPlayerModeChange = viewModel::setDefaultPlayerMode,
+                            onLayoutModeChange = viewModel::setGridLayoutMode,
+                            onOpenAppInfoClick = {
+                                val appInfoIntent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null)
+                                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                context.startActivity(appInfoIntent)
+                            },
+                            onAutoPipChange = viewModel::setAutoEnterPip,
                             onAutoProbeChange = viewModel::setAutoProbeOnAdd,
                             onProbeTimeoutChange = viewModel::setProbeTimeoutSeconds,
                             onThemeModeChange = viewModel::setThemeMode,
@@ -426,6 +594,21 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                         stream?.let { current ->
                             PlayerScreen(
                                 stream = current,
+                                isLocalRecording = false,
+                                isInPipMode = isInPipMode,
+                                initialSpeed = uiState.settings.defaultPlaybackSpeed,
+                                activeRecording = activeRecordings[current.id],
+                                onPlayingStateChanged = onPlayerPlayingChange,
+                                onSpeedChanged = viewModel::setDefaultPlaybackSpeed,
+                                onEnterPipClick = {
+                                    if (!onRequestEnterPip()) {
+                                        viewModel.emitMessage(
+                                            context.getString(R.string.msg_pip_unsupported)
+                                        )
+                                    }
+                                },
+                                onRecordToggleClick = { requestRecordToggle(current) },
+                                onSleepTimerMessage = viewModel::emitMessage,
                                 onBack = { navController.popBackStack() },
                                 onFavoriteToggle = { viewModel.toggleFavorite(current) },
                                 onCaptureCover = { bitmap ->
@@ -455,6 +638,42 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                                         context.getString(R.string.msg_url_copied)
                                     )
                                 }
+                            )
+                        }
+                    }
+
+                    composable(
+                        route = ROUTE_PLAYER_LOCAL,
+                        arguments = listOf(navArgument("recordingId") { type = NavType.LongType })
+                    ) { entry ->
+                        val recordingId = entry.arguments?.getLong("recordingId") ?: -1L
+                        val recFlow = remember(recordingId) { viewModel.observeRecording(recordingId) }
+                        val rec by recFlow.collectAsStateWithLifecycle(initialValue = null)
+                        rec?.let { current ->
+                            val pseudoStream = remember(current.id, current.filePath) {
+                                StreamEntity(
+                                    id = current.id,
+                                    name = current.streamName,
+                                    url = current.filePath,
+                                    protocol = current.protocol
+                                )
+                            }
+                            PlayerScreen(
+                                stream = pseudoStream,
+                                isLocalRecording = true,
+                                isInPipMode = isInPipMode,
+                                initialSpeed = uiState.settings.defaultPlaybackSpeed,
+                                onPlayingStateChanged = onPlayerPlayingChange,
+                                onSpeedChanged = viewModel::setDefaultPlaybackSpeed,
+                                onEnterPipClick = {
+                                    if (!onRequestEnterPip()) {
+                                        viewModel.emitMessage(
+                                            context.getString(R.string.msg_pip_unsupported)
+                                        )
+                                    }
+                                },
+                                onSleepTimerMessage = viewModel::emitMessage,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                     }
@@ -495,7 +714,9 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
     moreSheetStream?.let { stream ->
         StreamMoreSheet(
             stream = stream,
+            isRecording = activeRecordings.containsKey(stream.id),
             onDismiss = { moreSheetStream = null },
+            onRecordToggle = { requestRecordToggle(stream) },
             onRenameEdit = {
                 editingStream = stream
                 prefilledUrl = ""
@@ -528,6 +749,33 @@ private fun LiveStreamCatcherRoot(viewModel: MainViewModel) {
                 viewModel.deleteStream(stream)
                 deleteDialogStream = null
             }
+        )
+    }
+}
+
+@Composable
+private fun NavIconWithBadge(
+    dest: NavDestination,
+    selected: Boolean,
+    activeRecCount: Int
+) {
+    if (dest.route == ROUTE_RECORDINGS && activeRecCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge(containerColor = LiveCoral) {
+                    Text(activeRecCount.toString())
+                }
+            }
+        ) {
+            Icon(
+                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                contentDescription = stringResource(dest.labelRes)
+            )
+        }
+    } else {
+        Icon(
+            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+            contentDescription = stringResource(dest.labelRes)
         )
     }
 }

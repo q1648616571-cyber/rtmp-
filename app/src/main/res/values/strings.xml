@@ -4,6 +4,7 @@
     <!-- Navigation -->
     <string name="nav_streams">直播列表</string>
     <string name="nav_favorites">收藏夹</string>
+    <string name="nav_recordings">录制下载</string>
     <string name="nav_settings">设置</string>
 
     <!-- Streams Home -->
@@ -26,6 +27,11 @@
     <string name="sort_recent_played">最近播放</string>
     <string name="sort_name">名称</string>
     <string name="sort_status">可用状态</string>
+    <string name="layout_label">视图布局</string>
+    <string name="layout_list">单列大图</string>
+    <string name="layout_grid_2">双排卡片</string>
+    <string name="layout_grid_3">九宫格</string>
+    <string name="banner_active_recordings">正在后台录制 %1$d 个直播间</string>
 
     <!-- Empty states -->
     <string name="empty_streams_title">还没有保存直播源</string>
@@ -34,6 +40,8 @@
     <string name="empty_filter_desc">尝试更换筛选协议或清空搜索关键词。</string>
     <string name="empty_favorites_title">暂无收藏的直播源</string>
     <string name="empty_favorites_desc">在直播列表中点击星标图标，即可将常用直播源固定到这里。</string>
+    <string name="empty_recordings_title">暂无录制或下载记录</string>
+    <string name="empty_recordings_desc">在直播卡片或播放页面点击「后台录制」，退出应用或锁屏后也会持续保存直链流直到直播间下播。</string>
 
     <!-- Stream status -->
     <string name="status_unknown">未检测</string>
@@ -60,6 +68,10 @@
     <string name="action_retry">重试</string>
     <string name="action_clear">清空</string>
     <string name="action_undo">撤销</string>
+    <string name="action_record_start">后台录制</string>
+    <string name="action_record_stop">停止录制</string>
+    <string name="action_export_downloads">导出到下载</string>
+    <string name="action_share_file">分享文件</string>
 
     <!-- Add / Edit Dialog -->
     <string name="dialog_add_title">添加直播源</string>
@@ -83,13 +95,24 @@
     <string name="msg_import_empty">文件中未找到可识别的直播链接</string>
     <string name="msg_check_complete">检测完成：%1$d 条在线，%2$d 条离线</string>
     <string name="msg_share_received">已收到分享链接，可确认保存</string>
+    <string name="msg_record_started">已开始后台录制，退出应用后也会持续直到下播</string>
+    <string name="msg_record_stopped">已停止录制，文件已保存到「录制下载」</string>
+    <string name="msg_record_rtmp_unsupported">RTMP/RTMPS 直录暂需 FFmpeg 组件，当前后台直录支持 HLS 与 HTTP-FLV；可复制地址或使用外部播放器录制。</string>
+    <string name="msg_record_exported">已导出到系统下载目录：Download/LiveStreamCatcher</string>
+    <string name="msg_record_export_failed">导出失败，请稍后重试</string>
+    <string name="msg_record_deleted">已删除录像文件</string>
+    <string name="msg_pip_unsupported">当前设备不支持画中画小窗模式</string>
     <string name="confirm_delete_title">删除直播源？</string>
     <string name="confirm_delete_desc">确定要删除「%1$s」及其本地封面吗？</string>
+    <string name="confirm_delete_recording_title">删除录制文件？</string>
+    <string name="confirm_delete_recording_desc">确定要永久删除「%1$s」及其本地视频文件吗？</string>
     <string name="chooser_external_player">选择本地播放器</string>
     <string name="chooser_share_stream">分享直播地址</string>
+    <string name="chooser_share_file">分享录制视频</string>
 
     <!-- Player Screen -->
     <string name="player_live_badge">LIVE</string>
+    <string name="player_local_badge">录像回放</string>
     <string name="player_connecting">正在连接直播流…</string>
     <string name="player_buffering">缓冲中…</string>
     <string name="player_error_title">播放连接失败</string>
@@ -103,12 +126,39 @@
     <string name="player_play">播放</string>
     <string name="player_pause">暂停</string>
     <string name="player_cover_captured">已截取当前画面作为封面</string>
+    <string name="player_speed">倍速</string>
+    <string name="player_pip">小窗</string>
+    <string name="player_lock">锁定屏幕</string>
+    <string name="player_unlock">已锁定，点击解锁</string>
+    <string name="player_sleep_timer">定时</string>
+    <string name="player_sleep_off">关闭定时</string>
+    <string name="player_sleep_set">将于 %1$d 分钟后暂停</string>
+    <string name="player_sleep_done">定时时间已到，已自动暂停播放</string>
+    <string name="player_brightness">亮度</string>
+    <string name="player_volume">音量</string>
+    <string name="player_rec_short">录制</string>
+    <string name="player_rec_stop">停止</string>
+
+    <!-- Recordings Screen -->
+    <string name="recordings_section_active">正在后台录制</string>
+    <string name="recordings_section_history">已完成记录</string>
+    <string name="recordings_status_completed">已完成</string>
+    <string name="recordings_status_stopped">已停止</string>
+    <string name="recordings_status_failed">已中断</string>
+    <string name="recordings_storage_summary">本地占用 %1$s</string>
+    <string name="recordings_note_protocol">划掉最近任务后台后前台服务会继续保持录制，系统重启后也会自动恢复未完成任务（Android 15+ 将推送提醒一键恢复）。注意：完全关机断电期间或手动「强行停止」时任何本地 App 都无法运行，如需关机不断录请使用云端服务器或 NAS 录播。</string>
+    <string name="recordings_notification_channel">后台直播录制</string>
+    <string name="recordings_notification_done_channel">录制完成通知</string>
+    <string name="recordings_notification_stop_all">停止全部</string>
+    <string name="recordings_notification_done_title">录制已结束：%1$s</string>
 
     <!-- Settings Screen -->
     <string name="settings_playback_section">播放与检测</string>
     <string name="settings_default_player">点击卡片默认打开方式</string>
     <string name="settings_player_internal">内置播放器</string>
     <string name="settings_player_external">外部本地播放器</string>
+    <string name="settings_auto_pip">退到后台自动开启小窗</string>
+    <string name="settings_auto_pip_desc">播放直播时按 Home 键自动进入系统画中画小窗</string>
     <string name="settings_auto_probe">添加后自动检测可用性</string>
     <string name="settings_auto_probe_desc">保存新直播源后立即检测网络连通性与延迟</string>
     <string name="settings_probe_timeout">检测超时时间</string>
@@ -118,9 +168,15 @@
     <string name="settings_theme_dark">演播室深色</string>
     <string name="settings_theme_light">明亮模式</string>
     <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_layout_mode">默认列表布局</string>
+    <string name="settings_battery_hint_title">后台存活说明</string>
+    <string name="settings_battery_hint_desc">点击打开应用系统详情页，建议将电池策略设为「无限制」并开启自启动，以降低后台录制被系统回收的概率。</string>
+    <string name="settings_open_app_info">打开系统设置</string>
     <string name="settings_clear_covers">清理本地封面缓存</string>
     <string name="settings_clear_covers_desc">当前占用 %1$s</string>
     <string name="settings_covers_cleared">已清理本地封面缓存</string>
+    <string name="settings_recordings_storage">本地录制文件占用</string>
+    <string name="settings_recordings_storage_desc">共 %1$d 个文件 · 占用 %2$s（可在「录制下载」导出或删除）</string>
     <string name="settings_about_section">关于与合规说明</string>
     <string name="settings_version">版本</string>
     <string name="settings_compliance_title">独立播放器说明</string>

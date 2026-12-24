@@ -8,17 +8,22 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.DefaultPlayerMode
+import com.example.data.GridLayoutMode
 import com.example.data.SortOrder
 import com.example.data.StreamFilter
 import com.example.data.StreamProtocol
 import com.example.data.StreamStatus
 import com.example.data.StreamUrlUtils
 import com.example.data.ThemeMode
+import com.example.data.local.RecordingEntity
 import com.example.data.local.StreamEntity
 import com.example.data.network.StreamProbeService
+import com.example.data.recording.ActiveRecordingProgress
 import com.example.data.repository.AppSettings
 import com.example.data.repository.PreferencesRepository
+import com.example.data.repository.RecordingRepository
 import com.example.data.repository.StreamRepository
+import com.example.service.StreamRecordService
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -50,14 +55,24 @@ data class StreamsDashboardState(
     val isBatchChecking: Boolean = false,
     val settings: AppSettings = AppSettings(),
     val coverCacheSizeText: String = "0 KB",
+    val recordingStorageSizeText: String = "0 KB",
+    val recordingFileCount: Int = 0,
     val totalCount: Int = 0,
     val onlineCount: Int = 0,
     val offlineCount: Int = 0,
     val favoriteCount: Int = 0
 )
 
+private data class FilterCriteria(
+    val query: String,
+    val filter: StreamFilter,
+    val sortOrder: SortOrder,
+    val isBatchChecking: Boolean
+)
+
 class MainViewModel(
     private val streamRepository: StreamRepository,
+    private val recordingRepository: RecordingRepository,
     private val preferencesRepository: PreferencesRepository,
     private val probeService: StreamProbeService,
     private val appContext: Context
@@ -68,8 +83,9 @@ class MainViewModel(
     private val sortOrder = MutableStateFlow(SortOrder.RECENT_ADDED)
     private val isBatchChecking = MutableStateFlow(false)
     private val coverCacheSizeText = MutableStateFlow("0 KB")
+    private val recordingStorageSizeText = MutableStateFlow("0 KB")
 
-    private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
+    private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 10)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
     val settings: StateFlow<AppSettings> = preferencesRepository.settings.stateIn(
@@ -78,23 +94,34 @@ class MainViewModel(
         initialValue = AppSettings()
     )
 
-    val uiState: StateFlow<StreamsDashboardState> = combine(
-        streamRepository.allStreams,
+    val activeRecordings: StateFlow<Map<Long, ActiveRecordingProgress>> =
+        StreamRecordService.activeRecordings
+
+    val recordings: StateFlow<List<RecordingEntity>> = recordingRepository.allRecordings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    private val filterCriteria = combine(
         searchQuery,
         selectedFilter,
         sortOrder,
-        isBatchChecking,
+        isBatchChecking
+    ) { query, filter, sort, checking ->
+        FilterCriteria(query, filter, sort, checking)
+    }
+
+    val uiState: StateFlow<StreamsDashboardState> = combine(
+        streamRepository.allStreams,
+        filterCriteria,
         preferencesRepository.settings,
-        coverCacheSizeText
-    ) { args ->
-        @Suppress("UNCHECKED_CAST")
-        val all = args[0] as List<StreamEntity>
-        val query = args[1] as String
-        val filter = args[2] as StreamFilter
-        val sort = args[3] as SortOrder
-        val batchChecking = args[4] as Boolean
-        val appSettings = args[5] as AppSettings
-        val cacheText = args[6] as String
+        coverCacheSizeText,
+        recordings
+    ) { all, criteria, appSettings, cacheText, allRecordings ->
+        val query = criteria.query
+        val filter = criteria.filter
+        val sort = criteria.sortOrder
 
         val filtered = all.filter { stream ->
             val matchesQuery = query.isBlank() ||
@@ -136,9 +163,11 @@ class MainViewModel(
             searchQuery = query,
             selectedFilter = filter,
             sortOrder = sort,
-            isBatchChecking = batchChecking,
+            isBatchChecking = criteria.isBatchChecking,
             settings = appSettings,
             coverCacheSizeText = cacheText,
+            recordingStorageSizeText = recordingStorageSizeText.value,
+            recordingFileCount = allRecordings.size,
             totalCount = all.size,
             onlineCount = all.count { it.statusEnum == StreamStatus.ONLINE },
             offlineCount = all.count { it.statusEnum == StreamStatus.OFFLINE },
@@ -152,9 +181,11 @@ class MainViewModel(
 
     init {
         refreshCacheSize()
+        refreshRecordingStorageSize()
     }
 
     fun observeStream(streamId: Long) = streamRepository.observeStream(streamId)
+    fun observeRecording(recordingId: Long) = recordingRepository.observeById(recordingId)
 
     fun onSearchQueryChanged(query: String) {
         searchQuery.value = query
@@ -203,7 +234,9 @@ class MainViewModel(
 
     fun deleteStream(stream: StreamEntity) {
         viewModelScope.launch {
-            // Defer deleting cover file briefly? Actually keep undo clean by restoring metadata
+            if (activeRecordings.value.containsKey(stream.id)) {
+                StreamRecordService.stopRecording(appContext, stream.id)
+            }
             streamRepository.deleteStream(stream, deleteCover = false)
             _events.emit(
                 UiEvent.ShowMessage(
@@ -225,6 +258,65 @@ class MainViewModel(
     fun markPlayed(streamId: Long) {
         viewModelScope.launch {
             streamRepository.markPlayed(streamId)
+        }
+    }
+
+    fun toggleBackgroundRecording(stream: StreamEntity) {
+        if (activeRecordings.value.containsKey(stream.id)) {
+            StreamRecordService.stopRecording(appContext, stream.id)
+            emitMessage(appContext.getString(R.string.msg_record_stopped))
+            viewModelScope.launch { refreshRecordingStorageSize() }
+            return
+        }
+        val proto = stream.protocolEnum
+        if (proto == StreamProtocol.RTMP || proto == StreamProtocol.RTMPS) {
+            emitMessage(appContext.getString(R.string.msg_record_rtmp_unsupported))
+            return
+        }
+        try {
+            StreamRecordService.startRecording(appContext, stream)
+            emitMessage(appContext.getString(R.string.msg_record_started))
+        } catch (_: Exception) {
+            emitMessage("无法启动后台录制服务，请稍后重试")
+        }
+    }
+
+    fun stopBackgroundRecording(streamId: Long) {
+        StreamRecordService.stopRecording(appContext, streamId)
+        emitMessage(appContext.getString(R.string.msg_record_stopped))
+        refreshRecordingStorageSize()
+    }
+
+    fun stopAllRecordings() {
+        StreamRecordService.stopAll(appContext)
+        emitMessage(appContext.getString(R.string.msg_record_stopped))
+        refreshRecordingStorageSize()
+    }
+
+    fun deleteRecording(recording: RecordingEntity) {
+        viewModelScope.launch {
+            recordingRepository.deleteRecording(recording)
+            refreshRecordingStorageSize()
+            _events.emit(UiEvent.ShowMessage(appContext.getString(R.string.msg_record_deleted)))
+        }
+    }
+
+    fun exportRecording(recording: RecordingEntity) {
+        viewModelScope.launch {
+            val ok = recordingRepository.exportToDownloads(recording)
+            _events.emit(
+                UiEvent.ShowMessage(
+                    if (ok) appContext.getString(R.string.msg_record_exported)
+                    else appContext.getString(R.string.msg_record_export_failed)
+                )
+            )
+        }
+    }
+
+    fun shareRecording(recording: RecordingEntity) {
+        val ok = recordingRepository.shareRecording(recording)
+        if (!ok) {
+            emitMessage("无法分享该文件，可能已被移除")
         }
     }
 
@@ -353,12 +445,38 @@ class MainViewModel(
         viewModelScope.launch { preferencesRepository.setDefaultPlayerMode(mode) }
     }
 
+    fun setGridLayoutMode(mode: GridLayoutMode) {
+        viewModelScope.launch { preferencesRepository.setGridLayoutMode(mode) }
+    }
+
+    fun resumePendingRecordings() {
+        viewModelScope.launch {
+            val pending = recordingRepository.getPendingAutoResume()
+            if (pending.isNotEmpty()) {
+                try {
+                    StreamRecordService.resumePending(appContext)
+                    _events.emit(UiEvent.ShowMessage("已恢复 ${pending.size} 个未完成的后台录制"))
+                } catch (_: Exception) {
+                    Unit
+                }
+            }
+        }
+    }
+
     fun setAutoProbeOnAdd(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setAutoProbeOnAdd(enabled) }
     }
 
     fun setProbeTimeoutSeconds(seconds: Int) {
         viewModelScope.launch { preferencesRepository.setProbeTimeoutSeconds(seconds) }
+    }
+
+    fun setAutoEnterPip(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAutoEnterPip(enabled) }
+    }
+
+    fun setDefaultPlaybackSpeed(speed: Float) {
+        viewModelScope.launch { preferencesRepository.setDefaultPlaybackSpeed(speed) }
     }
 
     fun clearAllCovers() {
@@ -375,12 +493,19 @@ class MainViewModel(
         }
     }
 
+    fun refreshRecordingStorageSize() {
+        viewModelScope.launch {
+            recordingStorageSizeText.update { recordingRepository.getTotalStorageFormatted() }
+        }
+    }
+
     fun emitMessage(message: String) {
         viewModelScope.launch { _events.emit(UiEvent.ShowMessage(message)) }
     }
 
     class Factory(
         private val streamRepository: StreamRepository,
+        private val recordingRepository: RecordingRepository,
         private val preferencesRepository: PreferencesRepository,
         private val probeService: StreamProbeService,
         private val appContext: Context
@@ -389,6 +514,7 @@ class MainViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return MainViewModel(
                 streamRepository = streamRepository,
+                recordingRepository = recordingRepository,
                 preferencesRepository = preferencesRepository,
                 probeService = probeService,
                 appContext = appContext

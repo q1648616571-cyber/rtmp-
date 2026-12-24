@@ -28,28 +28,46 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.GridLayoutMode
 import com.example.data.local.StreamEntity
+import com.example.data.recording.ActiveRecordingProgress
 import com.example.ui.components.StreamCard
+import com.example.ui.components.StreamGrid2Card
+import com.example.ui.components.StreamGrid3Tile
 import com.example.ui.theme.StarGold
 
 @Composable
 fun FavoritesScreen(
     favoriteStreams: List<StreamEntity>,
+    layoutMode: GridLayoutMode = GridLayoutMode.GRID_2,
+    activeRecordings: Map<Long, ActiveRecordingProgress> = emptyMap(),
     onStreamPlayClick: (StreamEntity) -> Unit,
     onStreamExternalClick: (StreamEntity) -> Unit,
+    onStreamRecordClick: (StreamEntity) -> Unit = {},
     onStreamFavoriteClick: (StreamEntity) -> Unit,
     onStreamCheckClick: (StreamEntity) -> Unit,
     onStreamMoreClick: (StreamEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val columns = when (layoutMode) {
+        GridLayoutMode.LIST -> GridCells.Fixed(1)
+        GridLayoutMode.GRID_2 -> GridCells.Fixed(2)
+        GridLayoutMode.GRID_3 -> GridCells.Fixed(3)
+    }
+    val spacing = when (layoutMode) {
+        GridLayoutMode.LIST -> 14.dp
+        GridLayoutMode.GRID_2 -> 10.dp
+        GridLayoutMode.GRID_3 -> 8.dp
+    }
+
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 310.dp),
+        columns = columns,
         modifier = modifier
             .fillMaxSize()
             .testTag("favorites_grid"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 96.dp),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalArrangement = Arrangement.spacedBy(spacing)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
@@ -123,14 +141,35 @@ fun FavoritesScreen(
                 items = favoriteStreams,
                 key = { it.id }
             ) { stream ->
-                StreamCard(
-                    stream = stream,
-                    onPlayClick = { onStreamPlayClick(stream) },
-                    onExternalPlayClick = { onStreamExternalClick(stream) },
-                    onFavoriteClick = { onStreamFavoriteClick(stream) },
-                    onCheckClick = { onStreamCheckClick(stream) },
-                    onMoreClick = { onStreamMoreClick(stream) }
-                )
+                val activeRec = activeRecordings[stream.id]
+                when (layoutMode) {
+                    GridLayoutMode.GRID_2 -> StreamGrid2Card(
+                        stream = stream,
+                        isRecording = activeRec != null,
+                        recordingElapsedText = activeRec?.let { formatDurationMs(it.elapsedMs) },
+                        onPlayClick = { onStreamPlayClick(stream) },
+                        onRecordClick = { onStreamRecordClick(stream) },
+                        onFavoriteClick = { onStreamFavoriteClick(stream) },
+                        onMoreClick = { onStreamMoreClick(stream) }
+                    )
+                    GridLayoutMode.GRID_3 -> StreamGrid3Tile(
+                        stream = stream,
+                        isRecording = activeRec != null,
+                        onPlayClick = { onStreamPlayClick(stream) },
+                        onMoreClick = { onStreamMoreClick(stream) }
+                    )
+                    GridLayoutMode.LIST -> StreamCard(
+                        stream = stream,
+                        isRecording = activeRec != null,
+                        recordingElapsedText = activeRec?.let { formatDurationMs(it.elapsedMs) },
+                        onPlayClick = { onStreamPlayClick(stream) },
+                        onExternalPlayClick = { onStreamExternalClick(stream) },
+                        onRecordClick = { onStreamRecordClick(stream) },
+                        onFavoriteClick = { onStreamFavoriteClick(stream) },
+                        onCheckClick = { onStreamCheckClick(stream) },
+                        onMoreClick = { onStreamMoreClick(stream) }
+                    )
+                }
             }
         }
     }

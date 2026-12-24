@@ -65,6 +65,17 @@ enum class DefaultPlayerMode {
     }
 }
 
+enum class GridLayoutMode {
+    LIST,
+    GRID_2,
+    GRID_3;
+
+    companion object {
+        fun fromName(name: String): GridLayoutMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: GRID_2
+    }
+}
+
 object StreamUrlUtils {
     private val URL_REGEX = Regex("""(rtmps?|https?)://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
 

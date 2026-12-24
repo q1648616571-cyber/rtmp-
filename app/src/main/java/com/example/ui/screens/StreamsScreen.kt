@@ -25,12 +25,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -63,10 +66,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.GridLayoutMode
 import com.example.data.SortOrder
 import com.example.data.StreamFilter
 import com.example.data.local.StreamEntity
+import com.example.data.recording.ActiveRecordingProgress
 import com.example.ui.components.StreamCard
+import com.example.ui.components.StreamGrid2Card
+import com.example.ui.components.StreamGrid3Tile
 import com.example.ui.state.StreamsDashboardState
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SignalTeal
@@ -77,30 +84,51 @@ import com.example.ui.theme.StatusOnlineGreen
 @Composable
 fun StreamsScreen(
     uiState: StreamsDashboardState,
+    activeRecordings: Map<Long, ActiveRecordingProgress> = emptyMap(),
+    onOpenRecordingsTab: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onFilterSelect: (StreamFilter) -> Unit,
     onSortSelect: (SortOrder) -> Unit,
+    onLayoutModeSelect: (GridLayoutMode) -> Unit = {},
     onCheckAllClick: () -> Unit,
     onPasteClick: () -> Unit,
     onImportM3uClick: () -> Unit,
     onAddClick: () -> Unit,
     onStreamPlayClick: (StreamEntity) -> Unit,
     onStreamExternalClick: (StreamEntity) -> Unit,
+    onStreamRecordClick: (StreamEntity) -> Unit = {},
     onStreamFavoriteClick: (StreamEntity) -> Unit,
     onStreamCheckClick: (StreamEntity) -> Unit,
     onStreamMoreClick: (StreamEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val layoutMode = uiState.settings.gridLayoutMode
+
+    val columns = when (layoutMode) {
+        GridLayoutMode.LIST -> GridCells.Fixed(1)
+        GridLayoutMode.GRID_2 -> GridCells.Fixed(2)
+        GridLayoutMode.GRID_3 -> GridCells.Fixed(3)
+    }
+    val itemSpacing = when (layoutMode) {
+        GridLayoutMode.LIST -> 14.dp
+        GridLayoutMode.GRID_2 -> 10.dp
+        GridLayoutMode.GRID_3 -> 8.dp
+    }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 310.dp),
+        columns = columns,
         modifier = modifier
             .fillMaxSize()
             .testTag("streams_grid"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(
+            start = if (layoutMode == GridLayoutMode.GRID_3) 12.dp else 14.dp,
+            end = if (layoutMode == GridLayoutMode.GRID_3) 12.dp else 14.dp,
+            top = 12.dp,
+            bottom = 96.dp
+        ),
+        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+        verticalArrangement = Arrangement.spacedBy(itemSpacing)
     ) {
         // Studio Hero Header Card
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -112,7 +140,44 @@ fun StreamsScreen(
             )
         }
 
-        // Search & Sort row
+        // Active background recordings banner
+        if (activeRecordings.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Surface(
+                    onClick = onOpenRecordingsTab,
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF3E161C),
+                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("streams_active_rec_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.banner_active_recordings,
+                                activeRecordings.size
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFFFFD8DC)
+                        )
+                        Text(
+                            text = "查看进度 →",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LiveCoral
+                        )
+                    }
+                }
+            }
+        }
+
+        // Search, Layout Toggle & Sort row
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -158,6 +223,37 @@ fun StreamsScreen(
                         .weight(1f)
                         .testTag("search_input")
                 )
+
+                // One-tap layout switcher: 双排 -> 九宫格 -> 单列
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    IconButton(
+                        onClick = {
+                            val next = when (layoutMode) {
+                                GridLayoutMode.GRID_2 -> GridLayoutMode.GRID_3
+                                GridLayoutMode.GRID_3 -> GridLayoutMode.LIST
+                                GridLayoutMode.LIST -> GridLayoutMode.GRID_2
+                            }
+                            onLayoutModeSelect(next)
+                        },
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("layout_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = when (layoutMode) {
+                                GridLayoutMode.GRID_2 -> Icons.Filled.GridView
+                                GridLayoutMode.GRID_3 -> Icons.Filled.ViewModule
+                                GridLayoutMode.LIST -> Icons.AutoMirrored.Filled.ViewList
+                            },
+                            contentDescription = stringResource(R.string.layout_label),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
 
                 Box {
                     Surface(
@@ -259,7 +355,7 @@ fun StreamsScreen(
             }
         }
 
-        // Stream Cards or Empty State
+        // Stream Cards (双排 / 九宫格 / 单列) or Empty State
         if (uiState.filteredStreams.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyStreamsState(
@@ -277,14 +373,35 @@ fun StreamsScreen(
                 items = uiState.filteredStreams,
                 key = { it.id }
             ) { stream ->
-                StreamCard(
-                    stream = stream,
-                    onPlayClick = { onStreamPlayClick(stream) },
-                    onExternalPlayClick = { onStreamExternalClick(stream) },
-                    onFavoriteClick = { onStreamFavoriteClick(stream) },
-                    onCheckClick = { onStreamCheckClick(stream) },
-                    onMoreClick = { onStreamMoreClick(stream) }
-                )
+                val activeRec = activeRecordings[stream.id]
+                when (layoutMode) {
+                    GridLayoutMode.GRID_2 -> StreamGrid2Card(
+                        stream = stream,
+                        isRecording = activeRec != null,
+                        recordingElapsedText = activeRec?.let { formatDurationMs(it.elapsedMs) },
+                        onPlayClick = { onStreamPlayClick(stream) },
+                        onRecordClick = { onStreamRecordClick(stream) },
+                        onFavoriteClick = { onStreamFavoriteClick(stream) },
+                        onMoreClick = { onStreamMoreClick(stream) }
+                    )
+                    GridLayoutMode.GRID_3 -> StreamGrid3Tile(
+                        stream = stream,
+                        isRecording = activeRec != null,
+                        onPlayClick = { onStreamPlayClick(stream) },
+                        onMoreClick = { onStreamMoreClick(stream) }
+                    )
+                    GridLayoutMode.LIST -> StreamCard(
+                        stream = stream,
+                        isRecording = activeRec != null,
+                        recordingElapsedText = activeRec?.let { formatDurationMs(it.elapsedMs) },
+                        onPlayClick = { onStreamPlayClick(stream) },
+                        onExternalPlayClick = { onStreamExternalClick(stream) },
+                        onRecordClick = { onStreamRecordClick(stream) },
+                        onFavoriteClick = { onStreamFavoriteClick(stream) },
+                        onCheckClick = { onStreamCheckClick(stream) },
+                        onMoreClick = { onStreamMoreClick(stream) }
+                    )
+                }
             }
         }
     }

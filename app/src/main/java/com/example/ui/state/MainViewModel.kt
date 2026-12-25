@@ -11,6 +11,7 @@ import com.example.data.DefaultPlayerMode
 import com.example.data.GridLayoutMode
 import com.example.data.SortOrder
 import com.example.data.StreamFilter
+import com.example.data.StreamMetadataInfo
 import com.example.data.StreamProtocol
 import com.example.data.StreamStatus
 import com.example.data.StreamUrlUtils
@@ -127,7 +128,9 @@ class MainViewModel(
             val matchesQuery = query.isBlank() ||
                 stream.name.contains(query, ignoreCase = true) ||
                 stream.url.contains(query, ignoreCase = true) ||
-                stream.notes.contains(query, ignoreCase = true)
+                stream.notes.contains(query, ignoreCase = true) ||
+                stream.streamCode.contains(query, ignoreCase = true) ||
+                stream.streamerName.contains(query, ignoreCase = true)
             val matchesFilter = when (filter) {
                 StreamFilter.ALL -> true
                 StreamFilter.ONLINE -> stream.statusEnum == StreamStatus.ONLINE
@@ -201,10 +204,15 @@ class MainViewModel(
 
     fun addStream(name: String, url: String, notes: String, userAgent: String) {
         viewModelScope.launch {
-            val id = streamRepository.addStream(name, url, notes, userAgent)
-            _events.emit(UiEvent.ShowMessage(appContext.getString(R.string.msg_stream_saved)))
+            val result = streamRepository.addStream(name, url, notes, userAgent)
+            val msg = if (result.mergedExisting) {
+                appContext.getString(R.string.msg_stream_merged_duplicate)
+            } else {
+                appContext.getString(R.string.msg_stream_saved)
+            }
+            _events.emit(UiEvent.ShowMessage(msg))
             if (settings.value.autoProbeOnAdd) {
-                streamRepository.getStreamById(id)?.let { probeSingleStream(it) }
+                streamRepository.getStreamById(result.streamId)?.let { probeSingleStream(it) }
             }
         }
     }
@@ -218,7 +226,11 @@ class MainViewModel(
     ) {
         viewModelScope.launch {
             val urlChanged = stream.url != url.trim()
-            streamRepository.updateStream(stream, name, url, notes, userAgent)
+            val result = streamRepository.updateStream(stream, name, url, notes, userAgent)
+            if (result.duplicateConflict) {
+                _events.emit(UiEvent.ShowMessage(appContext.getString(R.string.msg_stream_duplicate_edit)))
+                return@launch
+            }
             _events.emit(UiEvent.ShowMessage(appContext.getString(R.string.msg_stream_saved)))
             if (urlChanged && settings.value.autoProbeOnAdd) {
                 streamRepository.getStreamById(stream.id)?.let { probeSingleStream(it) }
@@ -268,14 +280,15 @@ class MainViewModel(
             viewModelScope.launch { refreshRecordingStorageSize() }
             return
         }
-        val proto = stream.protocolEnum
-        if (proto == StreamProtocol.RTMP || proto == StreamProtocol.RTMPS) {
-            emitMessage(appContext.getString(R.string.msg_record_rtmp_unsupported))
-            return
-        }
         try {
             StreamRecordService.startRecording(appContext, stream)
-            emitMessage(appContext.getString(R.string.msg_record_started))
+            val proto = stream.protocolEnum
+            val msg = if (proto == StreamProtocol.RTMP || proto == StreamProtocol.RTMPS) {
+                appContext.getString(R.string.msg_record_rtmp_started)
+            } else {
+                appContext.getString(R.string.msg_record_started)
+            }
+            emitMessage(msg)
         } catch (_: Exception) {
             emitMessage("无法启动后台录制服务，请稍后重试")
         }
@@ -317,6 +330,48 @@ class MainViewModel(
         val ok = recordingRepository.shareRecording(recording)
         if (!ok) {
             emitMessage("无法分享该文件，可能已被移除")
+        }
+    }
+
+    fun updateStreamLiveStatus(streamId: Long, status: StreamStatus, detail: String) {
+        viewModelScope.launch {
+            streamRepository.updateLiveStatus(streamId, status, detail)
+        }
+    }
+
+    fun applyPlayerMetadata(streamId: Long, metadata: StreamMetadataInfo) {
+        viewModelScope.launch {
+            streamRepository.applyExtractedMetadata(streamId, metadata)
+        }
+    }
+
+    fun refreshStaleStreamsOnResume() {
+        if (isBatchChecking.value) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val stale = streamRepository.getAllOnce().filter { stream ->
+                val lastChecked = stream.lastCheckedAt ?: 0L
+                val isStale = now - lastChecked > 90_000L
+                isStale && (stream.statusEnum == StreamStatus.ONLINE || stream.statusEnum == StreamStatus.UNKNOWN)
+            }
+            if (stale.isEmpty()) return@launch
+            val semaphore = Semaphore(3)
+            val timeout = settings.value.probeTimeoutSeconds
+            coroutineScope {
+                stale.map { stream ->
+                    async {
+                        semaphore.withPermit {
+                            val result = probeService.probe(
+                                url = stream.url,
+                                protocolHint = stream.protocolEnum,
+                                userAgent = stream.userAgent,
+                                timeoutSeconds = timeout
+                            )
+                            streamRepository.saveProbeResult(stream.id, result)
+                        }
+                    }
+                }.awaitAll()
+            }
         }
     }
 

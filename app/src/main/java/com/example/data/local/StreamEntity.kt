@@ -20,7 +20,11 @@ data class StreamEntity(
     val userAgent: String = "",
     val lastCheckedAt: Long? = null,
     val lastPlayedAt: Long? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val streamCode: String = "",
+    val streamerName: String = "",
+    val videoInfo: String = "",
+    val autoNamed: Boolean = false
 ) {
     val protocolEnum: StreamProtocol
         get() = StreamProtocol.fromName(protocol)

@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,6 +77,7 @@ import com.example.data.StreamUrlUtils
 import com.example.data.local.StreamEntity
 import com.example.ui.components.AddEditStreamDialog
 import com.example.ui.components.DeleteConfirmDialog
+import com.example.ui.components.RecordingStatusFloatingWindow
 import com.example.ui.components.StreamMoreSheet
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.PlayerScreen
@@ -108,6 +110,7 @@ class MainActivity : ComponentActivity() {
 
     private var mainViewModel: MainViewModel? = null
     private val pipModeState = MutableStateFlow(false)
+    private val openRecordingsTabTrigger = MutableStateFlow(false)
 
     @Volatile
     var isPlayerActive: Boolean = false
@@ -141,10 +144,15 @@ class MainActivity : ComponentActivity() {
                 autoEnterPipEnabled = uiState.settings.autoEnterPip
             }
 
+            val shouldOpenRecordings by openRecordingsTabTrigger.collectAsStateWithLifecycle()
+
             LaunchedEffect(Unit) {
                 extractIntentText(intent)?.let { vm.handleIncomingText(it) }
                 if (intent?.getBooleanExtra(EXTRA_AUTO_RESUME_RECORDINGS, false) == true) {
                     vm.resumePendingRecordings()
+                }
+                if (intent?.getBooleanExtra(EXTRA_OPEN_RECORDINGS, false) == true) {
+                    openRecordingsTabTrigger.value = true
                 }
             }
 
@@ -152,12 +160,19 @@ class MainActivity : ComponentActivity() {
                 LiveStreamCatcherRoot(
                     viewModel = vm,
                     isInPipMode = isInPipMode,
+                    shouldOpenRecordings = shouldOpenRecordings,
+                    onOpenRecordingsConsumed = { openRecordingsTabTrigger.value = false },
                     onRequestEnterPip = { enterPipWindow() },
                     onPlayerActiveChange = { isPlayerActive = it },
                     onPlayerPlayingChange = { isPlayerPlaying = it }
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        mainViewModel?.refreshStaleStreamsOnResume()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -167,10 +182,14 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_AUTO_RESUME_RECORDINGS, false)) {
             mainViewModel?.resumePendingRecordings()
         }
+        if (intent.getBooleanExtra(EXTRA_OPEN_RECORDINGS, false)) {
+            openRecordingsTabTrigger.value = true
+        }
     }
 
     companion object {
         const val EXTRA_AUTO_RESUME_RECORDINGS = "extra_auto_resume_recordings"
+        const val EXTRA_OPEN_RECORDINGS = "extra_open_recordings"
     }
 
     override fun onUserLeaveHint() {
@@ -218,6 +237,8 @@ class MainActivity : ComponentActivity() {
 private fun LiveStreamCatcherRoot(
     viewModel: MainViewModel,
     isInPipMode: Boolean,
+    shouldOpenRecordings: Boolean,
+    onOpenRecordingsConsumed: () -> Unit,
     onRequestEnterPip: () -> Boolean,
     onPlayerActiveChange: (Boolean) -> Unit,
     onPlayerPlayingChange: (Boolean) -> Unit
@@ -381,6 +402,13 @@ private fun LiveStreamCatcherRoot(
         }
     }
 
+    LaunchedEffect(shouldOpenRecordings) {
+        if (shouldOpenRecordings) {
+            navigateToTab(ROUTE_RECORDINGS)
+            onOpenRecordingsConsumed()
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 700.dp && !isPlayerRoute && !isInPipMode
 
@@ -443,26 +471,38 @@ private fun LiveStreamCatcherRoot(
                     }
                 },
                 bottomBar = {
-                    if (!isPlayerRoute && !isInPipMode && !useRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            windowInsets = WindowInsets.navigationBars
-                        ) {
-                            destinations.forEach { dest ->
-                                val selected = currentRoute == dest.route
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(dest.route) },
-                                    icon = {
-                                        NavIconWithBadge(
-                                            dest = dest,
-                                            selected = selected,
-                                            activeRecCount = activeRecordings.size
-                                        )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes), maxLines = 1) },
-                                    modifier = Modifier.testTag(dest.testTag)
+                    if (!isPlayerRoute && !isInPipMode) {
+                        Column {
+                            if (currentRoute != ROUTE_RECORDINGS && activeRecordings.isNotEmpty()) {
+                                RecordingStatusFloatingWindow(
+                                    activeRecordings = activeRecordings,
+                                    onStopStream = viewModel::stopBackgroundRecording,
+                                    onStopAll = viewModel::stopAllRecordings,
+                                    onOpenRecordings = { navigateToTab(ROUTE_RECORDINGS) }
                                 )
+                            }
+                            if (!useRail) {
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    windowInsets = WindowInsets.navigationBars
+                                ) {
+                                    destinations.forEach { dest ->
+                                        val selected = currentRoute == dest.route
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navigateToTab(dest.route) },
+                                            icon = {
+                                                NavIconWithBadge(
+                                                    dest = dest,
+                                                    selected = selected,
+                                                    activeRecCount = activeRecordings.size
+                                                )
+                                            },
+                                            label = { Text(stringResource(dest.labelRes), maxLines = 1) },
+                                            modifier = Modifier.testTag(dest.testTag)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -637,6 +677,12 @@ private fun LiveStreamCatcherRoot(
                                     viewModel.emitMessage(
                                         context.getString(R.string.msg_url_copied)
                                     )
+                                },
+                                onStreamStatusChanged = { status, detail ->
+                                    viewModel.updateStreamLiveStatus(current.id, status, detail)
+                                },
+                                onMetadataExtracted = { meta ->
+                                    viewModel.applyPlayerMetadata(current.id, meta)
                                 }
                             )
                         }

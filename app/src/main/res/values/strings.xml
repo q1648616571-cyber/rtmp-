@@ -77,7 +77,7 @@
     <string name="dialog_add_title">添加直播源</string>
     <string name="dialog_edit_title">编辑直播源</string>
     <string name="field_stream_name">直播名称</string>
-    <string name="field_stream_name_hint">留空则自动根据域名生成</string>
+    <string name="field_stream_name_hint">留空则自动识别直播 ID / 昵称</string>
     <string name="field_stream_url">直播地址</string>
     <string name="field_stream_url_hint">rtmp:// / rtmps:// / https://…m3u8 / …flv</string>
     <string name="field_stream_notes">备注（可选）</string>
@@ -90,14 +90,16 @@
     <string name="msg_cover_capture_failed">当前帧暂无法截取，请等待画面渲染后重试</string>
     <string name="msg_no_external_player">未找到可处理该协议的外部播放器</string>
     <string name="msg_stream_saved">已保存直播源</string>
+    <string name="msg_stream_merged_duplicate">检测到重复直播源，已自动合并更新</string>
+    <string name="msg_stream_duplicate_edit">已存在相同地址的直播源，请勿重复保存</string>
     <string name="msg_stream_deleted">已删除「%1$s」</string>
     <string name="msg_import_result">已成功导入 %1$d 条直播源</string>
     <string name="msg_import_empty">文件中未找到可识别的直播链接</string>
     <string name="msg_check_complete">检测完成：%1$d 条在线，%2$d 条离线</string>
     <string name="msg_share_received">已收到分享链接，可确认保存</string>
     <string name="msg_record_started">已开始后台录制，退出应用后也会持续直到下播</string>
+    <string name="msg_record_rtmp_started">已启动 FFmpeg 后台直录 RTMP/RTMPS，退出应用后仍会持续录制直到下播</string>
     <string name="msg_record_stopped">已停止录制，文件已保存到「录制下载」</string>
-    <string name="msg_record_rtmp_unsupported">RTMP/RTMPS 直录暂需 FFmpeg 组件，当前后台直录支持 HLS 与 HTTP-FLV；可复制地址或使用外部播放器录制。</string>
     <string name="msg_record_exported">已导出到系统下载目录：Download/LiveStreamCatcher</string>
     <string name="msg_record_export_failed">导出失败，请稍后重试</string>
     <string name="msg_record_deleted">已删除录像文件</string>
@@ -146,11 +148,21 @@
     <string name="recordings_status_stopped">已停止</string>
     <string name="recordings_status_failed">已中断</string>
     <string name="recordings_storage_summary">本地占用 %1$s</string>
-    <string name="recordings_note_protocol">划掉最近任务后台后前台服务会继续保持录制，系统重启后也会自动恢复未完成任务（Android 15+ 将推送提醒一键恢复）。注意：完全关机断电期间或手动「强行停止」时任何本地 App 都无法运行，如需关机不断录请使用云端服务器或 NAS 录播。</string>
+    <string name="recordings_note_protocol">已内置 FFmpeg 引擎，支持 RTMP / RTMPS / HLS / HTTP-FLV 后台直录。划掉最近任务后台后前台服务会继续保持录制，系统重启后也会恢复未完成任务（Android 15+ 将推送提醒一键恢复）。注意：完全关机断电期间或手动「强行停止」时任何本地 App 都无法运行，如需关机不断录请使用云端服务器或 NAS 录播。</string>
     <string name="recordings_notification_channel">后台直播录制</string>
     <string name="recordings_notification_done_channel">录制完成通知</string>
+    <string name="recordings_notification_subtext">实时录制中</string>
+    <string name="recordings_notification_view">查看进度</string>
+    <string name="recordings_notification_open_list">打开录制列表</string>
     <string name="recordings_notification_stop_all">停止全部</string>
     <string name="recordings_notification_done_title">录制已结束：%1$s</string>
+    <string name="recordings_notification_failed_title">录制中断：%1$s</string>
+    <string name="recordings_floating_manage">管理全部</string>
+    <string name="dialog_detected_meta">已从地址识别：%1$s</string>
+    <string name="dialog_apply_detected">使用</string>
+    <string name="settings_ffmpeg_engine">FFmpeg 直录引擎</string>
+    <string name="settings_ffmpeg_ready">已就绪 · 支持 RTMP / RTMPS 后台直录与真在线探测</string>
+    <string name="settings_ffmpeg_unavailable">未初始化（仅 HLS / HTTP-FLV 直录可用）</string>
 
     <!-- Settings Screen -->
     <string name="settings_playback_section">播放与检测</string>

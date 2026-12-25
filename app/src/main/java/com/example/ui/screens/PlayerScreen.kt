@@ -112,6 +112,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -125,7 +127,9 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.example.R
+import com.example.data.StreamMetadataInfo
 import com.example.data.StreamProtocol
+import com.example.data.StreamStatus
 import com.example.data.local.StreamEntity
 import com.example.data.recording.ActiveRecordingProgress
 import com.example.ui.components.ProtocolBadge
@@ -161,7 +165,9 @@ fun PlayerScreen(
     onCaptureFailed: () -> Unit = {},
     onPickCustomCover: () -> Unit = {},
     onExternalPlayer: () -> Unit = {},
-    onCopyUrl: () -> Unit = {}
+    onCopyUrl: () -> Unit = {},
+    onStreamStatusChanged: (StreamStatus, String) -> Unit = { _, _ -> },
+    onMetadataExtracted: (StreamMetadataInfo) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -362,12 +368,53 @@ fun PlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     errorMessage = null
                     durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+                    if (!isLocalRecording) {
+                        val resDetail = if (videoWidth > 0 && videoHeight > 0) {
+                            "${stream.protocolEnum.displayName} 正在直播 · ${videoWidth}×${videoHeight}"
+                        } else {
+                            "${stream.protocolEnum.displayName} 正在直播"
+                        }
+                        onStreamStatusChanged(StreamStatus.ONLINE, resDetail)
+                    }
+                } else if (playbackState == Player.STATE_ENDED && !isLocalRecording) {
+                    onStreamStatusChanged(StreamStatus.OFFLINE, "直播已结束")
                 }
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 onPlayingStateChanged(playing)
+            }
+
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                if (isLocalRecording) return
+                val nick = sequenceOf(
+                    mediaMetadata.displayTitle,
+                    mediaMetadata.title,
+                    mediaMetadata.artist,
+                    mediaMetadata.station
+                ).mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    .firstOrNull()
+                if (nick != null) {
+                    onMetadataExtracted(StreamMetadataInfo(nickname = nick))
+                }
+            }
+
+            override fun onMetadata(metadata: Metadata) {
+                if (isLocalRecording) return
+                for (i in 0 until metadata.length()) {
+                    val text = metadata.get(i).toString()
+                    val titleMatch = Regex("""(?:title|streamTitle)=["']?([^"',\]]+)["']?""", RegexOption.IGNORE_CASE)
+                        .find(text)
+                        ?.groupValues
+                        ?.getOrNull(1)
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                    if (titleMatch != null) {
+                        onMetadataExtracted(StreamMetadataInfo(nickname = titleMatch))
+                        break
+                    }
+                }
             }
 
             override fun onVideoSizeChanged(size: VideoSize) {
@@ -377,13 +424,20 @@ fun PlayerScreen(
                     textureViewRef?.let { tv ->
                         applyAspectTransform(tv, size.width, size.height, fillScreen)
                     }
+                    if (!isLocalRecording) {
+                        onMetadataExtracted(StreamMetadataInfo(videoInfo = "${size.width}×${size.height}"))
+                    }
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
-                errorMessage = error.localizedMessage ?: error.errorCodeName
+                val msg = error.localizedMessage ?: error.errorCodeName
+                errorMessage = msg
                 onPlayingStateChanged(false)
+                if (!isLocalRecording) {
+                    onStreamStatusChanged(StreamStatus.OFFLINE, "播放失败（可能已下播）：${msg.take(36)}")
+                }
             }
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->

@@ -114,7 +114,44 @@ object StreamUrlUtils {
         }
     }
 
+    private val VOLATILE_QUERY_PARAMS = setOf(
+        "token", "sign", "signature", "auth_key", "auth", "t", "time", "ts",
+        "expire", "expires", "wssecret", "wstime", "txsecret", "txtime",
+        "k", "key", "nonce", "rand", "r", "sid", "_", "st", "e"
+    )
+
+    fun normalizeUrlForDedupe(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        return try {
+            val uri = URI(trimmed)
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host?.lowercase().orEmpty()
+            val port = uri.port
+            val isDefaultPort = (scheme == "http" && port == 80) ||
+                (scheme == "https" && port == 443) ||
+                (scheme == "rtmp" && port == 1935) ||
+                (scheme == "rtmps" && port == 443)
+            val portPart = if (port > 0 && !isDefaultPort) ":$port" else ""
+            val path = (uri.rawPath ?: "").trimEnd('/')
+            val stableQuery = uri.rawQuery
+                ?.split('&')
+                ?.filter { pair ->
+                    val k = pair.substringBefore('=').lowercase()
+                    pair.isNotBlank() && k !in VOLATILE_QUERY_PARAMS
+                }
+                ?.sorted()
+                ?.joinToString("&")
+                .orEmpty()
+            val queryPart = if (stableQuery.isNotEmpty()) "?$stableQuery" else ""
+            "$scheme://$host$portPart$path$queryPart"
+        } catch (_: Exception) {
+            trimmed.lowercase()
+        }
+    }
+
     fun suggestNameFromUrl(url: String): String {
+        val extracted = StreamMetadataExtractor.extractFromUrl(url)
+        extracted.buildDisplayName()?.let { return it }
         return try {
             val uri = URI(url.trim())
             val lastSegment = uri.path
@@ -158,7 +195,7 @@ object StreamUrlUtils {
                 }
                 line.startsWith("#") -> Unit
                 isValidStreamUrl(line) -> {
-                    if (seenUrls.add(line)) {
+                    if (seenUrls.add(normalizeUrlForDedupe(line))) {
                         val name = pendingTitle ?: suggestNameFromUrl(line)
                         results.add(ParsedM3uEntry(name = name, url = line))
                     }

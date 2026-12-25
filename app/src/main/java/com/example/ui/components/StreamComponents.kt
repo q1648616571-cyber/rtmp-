@@ -81,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.StreamMetadataExtractor
 import com.example.data.StreamProtocol
 import com.example.data.StreamStatus
 import com.example.data.StreamUrlUtils
@@ -389,6 +390,23 @@ fun StreamCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val identityLine = remember(stream.streamCode, stream.streamerName, stream.videoInfo) {
+                    listOfNotNull(
+                        stream.streamCode.takeIf { it.isNotBlank() }?.let { "ID: $it" },
+                        stream.streamerName.takeIf { it.isNotBlank() },
+                        stream.videoInfo.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                }
+                if (identityLine.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = identityLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = stream.url,
@@ -610,9 +628,14 @@ fun StreamGrid2Card(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = stream.url.removePrefix("https://").removePrefix("http://"),
+                        text = stream.streamCode.takeIf { it.isNotBlank() }?.let { "ID: $it" }
+                            ?: stream.url.removePrefix("https://").removePrefix("http://"),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (stream.streamCode.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -785,6 +808,14 @@ fun AddEditStreamDialog(
             null
         }
     }
+    val detectedMeta = remember(url) {
+        if (url.isNotBlank() && StreamUrlUtils.isValidStreamUrl(url)) {
+            StreamMetadataExtractor.extractFromUrl(url)
+        } else {
+            null
+        }
+    }
+    val detectedDisplayName = remember(detectedMeta) { detectedMeta?.buildDisplayName() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -892,6 +923,38 @@ fun AddEditStreamDialog(
                                 maxLines = 1,
                                 style = MaterialTheme.typography.labelLarge
                             )
+                        }
+                    }
+                }
+
+                if (!detectedDisplayName.isNullOrBlank() && detectedDisplayName != name.trim()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dialog_detected_meta, detectedDisplayName),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { name = detectedDisplayName },
+                                modifier = Modifier.testTag("dialog_apply_meta_button")
+                            ) {
+                                Text(stringResource(R.string.dialog_apply_detected))
+                            }
                         }
                     }
                 }
@@ -1042,9 +1105,15 @@ fun StreamMoreSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = stream.protocolEnum.displayName,
+                        text = buildString {
+                            append(stream.protocolEnum.displayName)
+                            if (stream.streamCode.isNotBlank()) append(" · ID: ${stream.streamCode}")
+                            if (stream.videoInfo.isNotBlank()) append(" · ${stream.videoInfo}")
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = protocolColor(stream.protocolEnum)
+                        color = protocolColor(stream.protocolEnum),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

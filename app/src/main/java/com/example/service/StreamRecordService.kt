@@ -16,6 +16,7 @@ import com.example.LiveStreamApp
 import com.example.MainActivity
 import com.example.R
 import com.example.data.StreamProtocol
+import com.example.data.StreamStatus
 import com.example.data.local.RecordingEntity
 import com.example.data.local.RecordingStatus
 import com.example.data.local.StreamEntity
@@ -64,7 +65,7 @@ class StreamRecordService : Service() {
                     launchRecording(streamId, streamName, streamUrl, protocol, userAgent)
                 }
             }
-            ACTION_RESUME_PENDING -> {
+            ACTION_RESUME_PENDING, null -> {
                 enterForegroundCompat("恢复后台录制")
                 acquireWakeLockIfNeeded()
                 serviceScope.launch {
@@ -97,37 +98,11 @@ class StreamRecordService : Service() {
                 manuallyStoppedStreamIds.addAll(jobs.keys)
                 jobs.values.toList().forEach { it.cancel() }
             }
-            null -> {
-                // System restarted STICKY service after killing the process — auto-resume!
-                enterForegroundCompat("恢复后台录制")
-                acquireWakeLockIfNeeded()
-                serviceScope.launch {
-                    val app = application as LiveStreamApp
-                    val pending = app.container.recordingRepository.getPendingAutoResume()
-                    if (pending.isEmpty()) {
-                        stopForegroundAndSelf()
-                        return@launch
-                    }
-                    pending.forEach { rec ->
-                        if (!jobs.containsKey(rec.streamId)) {
-                            app.container.recordingRepository.clearAutoResume(rec.id)
-                            launchRecording(
-                                streamId = rec.streamId,
-                                streamName = rec.streamName,
-                                streamUrl = rec.streamUrl,
-                                protocol = rec.protocolEnum,
-                                userAgent = rec.userAgent
-                            )
-                        }
-                    }
-                }
-            }
         }
         return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep foreground service running even when user swipes the app away from recents!
         if (jobs.isNotEmpty()) {
             updateNotification(force = true)
         }
@@ -135,7 +110,6 @@ class StreamRecordService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        // Android 15+ dataSync quota limit reached: keep autoResume=true so user/next launch can resume
         jobs.values.toList().forEach { it.cancel() }
         stopForegroundAndSelf()
     }
@@ -159,9 +133,11 @@ class StreamRecordService : Service() {
         val storage = app.container.recordingStorageManager
         val recorder = app.container.streamRecorderEngine
         val recordingRepo = app.container.recordingRepository
+        val streamRepo = app.container.streamRepository
 
         val ext = recorder.pickOutputExtension(protocol, streamUrl)
         val outputFile = storage.createRecordingFile(streamName, ext)
+        val startedAtMs = System.currentTimeMillis()
 
         val job = serviceScope.launch {
             val recordingId = recordingRepo.insert(
@@ -189,11 +165,13 @@ class StreamRecordService : Service() {
                     elapsedMs = 0L,
                     speedBytesPerSec = 0L,
                     segmentCount = 0,
-                    statusText = "正在连接…"
+                    statusText = "正在连接…",
+                    startedAtMs = startedAtMs
                 ))
             }
             updateNotification(force = true)
 
+            var lastDbProgressMs = 0L
             val outcome = recorder.recordStream(
                 streamId = streamId,
                 streamName = streamName,
@@ -213,10 +191,13 @@ class StreamRecordService : Service() {
                         elapsedMs = elapsedMs,
                         speedBytesPerSec = speedBps,
                         segmentCount = segments,
-                        statusText = statusText
+                        statusText = statusText,
+                        startedAtMs = startedAtMs
                     ))
                 }
-                if (segments % 5 == 0) {
+                val now = System.currentTimeMillis()
+                if (now - lastDbProgressMs >= 4000L) {
+                    lastDbProgressMs = now
                     serviceScope.launch {
                         recordingRepo.updateProgress(recordingId, bytesWritten, elapsedMs, statusText)
                     }
@@ -238,6 +219,15 @@ class StreamRecordService : Service() {
                 keepAutoResume = keepResume
             )
 
+            // Sync stream offline state immediately so an ended broadcast never stays stuck as ONLINE
+            if (!wasManualStop && outcome.streamWentOffline) {
+                streamRepo.updateLiveStatus(
+                    id = streamId,
+                    status = StreamStatus.OFFLINE,
+                    detail = outcome.endReason
+                )
+            }
+
             if (outcome.bytesWritten <= 0L && !keepResume) {
                 storage.deleteFile(outputFile.absolutePath)
             }
@@ -245,7 +235,13 @@ class StreamRecordService : Service() {
             _activeRecordings.update { it - streamId }
             jobs.remove(streamId)
             if (!keepResume) {
-                notifyFinished(streamName, outcome.endReason, outcome.bytesWritten, outcome.durationMs)
+                notifyFinished(
+                    streamName = streamName,
+                    reason = outcome.endReason,
+                    bytes = outcome.bytesWritten,
+                    durationMs = outcome.durationMs,
+                    isFailure = outcome.finalStatus == RecordingStatus.FAILED
+                )
             }
 
             if (jobs.isEmpty()) {
@@ -260,7 +256,10 @@ class StreamRecordService : Service() {
     private fun enterForegroundCompat(title: String) {
         val notification = buildActiveNotification(
             contentTitle = "正在录制：$title",
-            contentText = "后台持续录制，直到直播间下播或手动停止"
+            contentText = "后台持续录制，直到直播间下播或手动停止",
+            expandedText = null,
+            earliestStartMs = System.currentTimeMillis(),
+            singleStreamId = null
         )
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -272,7 +271,7 @@ class StreamRecordService : Service() {
 
     private fun updateNotification(force: Boolean) {
         val now = System.currentTimeMillis()
-        if (!force && now - lastNotificationUpdateMs < 1200L) return
+        if (!force && now - lastNotificationUpdateMs < 1000L) return
         lastNotificationUpdateMs = now
 
         val active = _activeRecordings.value.values.toList()
@@ -281,62 +280,153 @@ class StreamRecordService : Service() {
         val app = application as LiveStreamApp
         val storage = app.container.recordingStorageManager
         val first = active.first()
-        val title = if (active.size == 1) {
-            "正在录制：${first.streamName}"
-        } else {
-            "正在后台录制 ${active.size} 个直播间"
-        }
         val totalBytes = active.sumOf { it.bytesWritten }
         val totalSpeed = active.sumOf { it.speedBytesPerSec }
-        val text = "${storage.formatDuration(first.elapsedMs)} · ${storage.formatBytes(totalBytes)} · ${storage.formatSpeed(totalSpeed)}"
+        val earliestStart = active.minOf { it.startedAtMs }
+
+        val title = if (active.size == 1) {
+            "[${first.protocol.displayName}] ${first.streamName}"
+        } else {
+            "后台录制中 · ${active.size} 个直播间"
+        }
+
+        val summary = if (active.size == 1) {
+            "${storage.formatDuration(first.elapsedMs)} · ${storage.formatBytes(first.bytesWritten)} · ${storage.formatSpeed(first.speedBytesPerSec)}"
+        } else {
+            "合计 ${storage.formatBytes(totalBytes)} · 总速率 ${storage.formatSpeed(totalSpeed)}"
+        }
+
+        val expandedLines = buildString {
+            active.take(5).forEachIndexed { idx, item ->
+                if (idx > 0) append('\n')
+                append("● [${item.protocol.displayName}] ${item.streamName}")
+                append("\n   ")
+                append(storage.formatDuration(item.elapsedMs))
+                append(" · ")
+                append(storage.formatBytes(item.bytesWritten))
+                append(" · ")
+                append(storage.formatSpeed(item.speedBytesPerSec))
+                if (item.statusText.isNotBlank()) {
+                    append(" · ")
+                    append(item.statusText)
+                }
+            }
+            if (active.size > 5) {
+                append("\n还有 ${active.size - 5} 个任务正在后台录制…")
+            }
+        }
 
         val nm = getSystemService(NotificationManager::class.java)
-        nm?.notify(NOTIFICATION_ID_ACTIVE, buildActiveNotification(title, text))
+        nm?.notify(
+            NOTIFICATION_ID_ACTIVE,
+            buildActiveNotification(
+                contentTitle = title,
+                contentText = summary,
+                expandedText = expandedLines,
+                earliestStartMs = earliestStart,
+                singleStreamId = if (active.size == 1) first.streamId else null
+            )
+        )
     }
 
-    private fun buildActiveNotification(contentTitle: String, contentText: String) =
-        NotificationCompat.Builder(this, CHANNEL_ACTIVE)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(contentTitle)
-            .setContentText(contentText)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(buildOpenAppPendingIntent())
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                getString(R.string.recordings_notification_stop_all),
-                PendingIntent.getService(
-                    this,
-                    201,
-                    Intent(this, StreamRecordService::class.java).apply { action = ACTION_STOP_ALL },
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
+    private fun buildActiveNotification(
+        contentTitle: String,
+        contentText: String,
+        expandedText: String?,
+        earliestStartMs: Long,
+        singleStreamId: Long?
+    ) = NotificationCompat.Builder(this, CHANNEL_ACTIVE)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(contentTitle)
+        .setContentText(contentText)
+        .setSubText(getString(R.string.recordings_notification_subtext))
+        .setStyle(
+            NotificationCompat.BigTextStyle()
+                .setBigContentTitle(contentTitle)
+                .bigText(expandedText ?: contentText)
+        )
+        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
+        .setShowWhen(true)
+        .setUsesChronometer(true)
+        .setWhen(earliestStartMs)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setContentIntent(buildOpenRecordingsPendingIntent(102))
+        .addAction(
+            android.R.drawable.ic_menu_view,
+            getString(R.string.recordings_notification_view),
+            buildOpenRecordingsPendingIntent(202)
+        )
+        .addAction(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            if (singleStreamId != null) {
+                getString(R.string.action_record_stop)
+            } else {
+                getString(R.string.recordings_notification_stop_all)
+            },
+            PendingIntent.getService(
+                this,
+                if (singleStreamId != null) (210 + (singleStreamId and 0xFF).toInt()) else 201,
+                Intent(this, StreamRecordService::class.java).apply {
+                    if (singleStreamId != null) {
+                        action = ACTION_STOP_STREAM
+                        putExtra(EXTRA_STREAM_ID, singleStreamId)
+                    } else {
+                        action = ACTION_STOP_ALL
+                    }
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            .build()
+        )
+        .build()
 
-    private fun notifyFinished(streamName: String, reason: String, bytes: Long, durationMs: Long) {
+    private fun notifyFinished(
+        streamName: String,
+        reason: String,
+        bytes: Long,
+        durationMs: Long,
+        isFailure: Boolean
+    ) {
         val app = application as LiveStreamApp
         val storage = app.container.recordingStorageManager
         val nm = getSystemService(NotificationManager::class.java) ?: return
+        val title = if (isFailure) {
+            getString(R.string.recordings_notification_failed_title, streamName)
+        } else {
+            getString(R.string.recordings_notification_done_title, streamName)
+        }
+        val body = if (bytes > 0L) {
+            "$reason · ${storage.formatDuration(durationMs)} · ${storage.formatBytes(bytes)}"
+        } else {
+            reason
+        }
         val notification = NotificationCompat.Builder(this, CHANNEL_DONE)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(getString(R.string.recordings_notification_done_title, streamName))
-            .setContentText("$reason · ${storage.formatDuration(durationMs)} · ${storage.formatBytes(bytes)}")
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
-            .setContentIntent(buildOpenAppPendingIntent())
+            .setContentIntent(buildOpenRecordingsPendingIntent(301))
+            .addAction(
+                android.R.drawable.ic_menu_view,
+                getString(R.string.recordings_notification_open_list),
+                buildOpenRecordingsPendingIntent(302)
+            )
             .build()
         nm.notify((System.currentTimeMillis() and 0x7FFF).toInt() + 1000, notification)
     }
 
-    private fun buildOpenAppPendingIntent(): PendingIntent {
+    private fun buildOpenRecordingsPendingIntent(requestCode: Int): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_RECORDINGS, true)
         }
         return PendingIntent.getActivity(
             this,
-            101,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -349,12 +439,16 @@ class StreamRecordService : Service() {
                 CHANNEL_ACTIVE,
                 getString(R.string.recordings_notification_channel),
                 NotificationManager.IMPORTANCE_LOW
-            )
+            ).apply {
+                description = "显示正在后台录制与下载的直播间实时进度、时长与速率"
+            }
             val doneChannel = NotificationChannel(
                 CHANNEL_DONE,
                 getString(R.string.recordings_notification_done_channel),
                 NotificationManager.IMPORTANCE_DEFAULT
-            )
+            ).apply {
+                description = "直播下播或录制结束/失败时推送提醒"
+            }
             nm.createNotificationChannel(activeChannel)
             nm.createNotificationChannel(doneChannel)
         }

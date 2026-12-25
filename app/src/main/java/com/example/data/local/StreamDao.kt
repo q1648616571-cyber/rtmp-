@@ -54,6 +54,26 @@ interface StreamDao {
         checkedAt: Long
     )
 
+    @Query(
+        """
+        UPDATE streams
+        SET name = :name,
+            streamCode = :streamCode,
+            streamerName = :streamerName,
+            videoInfo = :videoInfo,
+            autoNamed = :autoNamed
+        WHERE id = :id
+        """
+    )
+    suspend fun updateIdentity(
+        id: Long,
+        name: String,
+        streamCode: String,
+        streamerName: String,
+        videoInfo: String,
+        autoNamed: Boolean
+    )
+
     @Query("UPDATE streams SET lastPlayedAt = :playedAt WHERE id = :id")
     suspend fun markPlayed(id: Long, playedAt: Long)
 

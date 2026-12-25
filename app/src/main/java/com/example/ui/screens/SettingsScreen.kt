@@ -402,6 +402,42 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.outlineVariant
                 )
 
+                val ffmpegVersion = androidx.compose.runtime.remember {
+                    try {
+                        com.arthenica.ffmpegkit.FFmpegKitConfig.getFFmpegVersion()
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (!ffmpegVersion.isNullOrBlank()) {
+                            "${stringResource(R.string.settings_ffmpeg_engine)} ($ffmpegVersion)"
+                        } else {
+                            stringResource(R.string.settings_ffmpeg_engine)
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (!ffmpegVersion.isNullOrBlank()) {
+                            stringResource(R.string.settings_ffmpeg_ready)
+                        } else {
+                            stringResource(R.string.settings_ffmpeg_unavailable)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
                 Row(
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)

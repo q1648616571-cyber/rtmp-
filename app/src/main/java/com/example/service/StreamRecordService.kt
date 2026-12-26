@@ -140,12 +140,7 @@ class StreamRecordService : Service() {
         val startedAtMs = System.currentTimeMillis()
 
         val job = serviceScope.launch {
-            val preferredFormat = try {
-                prefsRepo.settings.first().preferredRtmpFormat
-            } catch (_: Exception) {
-                "flv"
-            }
-            val ext = recorder.pickOutputExtension(protocol, streamUrl, preferredFormat)
+            val ext = recorder.pickOutputExtension(protocol, streamUrl)
             val outputFile = storage.createRecordingFile(streamName, ext)
             val recordingId = recordingRepo.insert(
                 RecordingEntity(
@@ -203,7 +198,7 @@ class StreamRecordService : Service() {
                     ))
                 }
                 val now = System.currentTimeMillis()
-                if (now - lastDbProgressMs >= 4000L) {
+                if (now - lastDbProgressMs >= 15_000L) {
                     lastDbProgressMs = now
                     serviceScope.launch {
                         recordingRepo.updateProgress(recordingId, bytesWritten, elapsedMs, statusText)
@@ -282,7 +277,7 @@ class StreamRecordService : Service() {
 
     private fun updateNotification(force: Boolean) {
         val now = System.currentTimeMillis()
-        if (!force && now - lastNotificationUpdateMs < 1000L) return
+        if (!force && now - lastNotificationUpdateMs < 4000L) return
         lastNotificationUpdateMs = now
 
         val active = _activeRecordings.value.values.toList()

@@ -1,7 +1,11 @@
 package com.example.data.recording
 
-import com.arthenica.ffmpegkit.FFmpegKit
-import com.arthenica.ffmpegkit.ReturnCode
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.rtmp.RtmpDataSource
 import com.example.data.StreamProtocol
 import com.example.data.local.RecordingStatus
 import com.example.data.storage.RecordingStorageManager
@@ -10,16 +14,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.util.Locale
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class ActiveRecordingProgress(
     val recordingId: Long,
@@ -55,13 +58,11 @@ class StreamRecorderEngine(
 
     fun pickOutputExtension(
         protocol: StreamProtocol,
-        url: String,
-        preferredRtmpFormat: String = "flv"
+        url: String
     ): String {
         val cleanPath = url.substringBefore('?').lowercase()
         return when {
-            protocol == StreamProtocol.RTMP || protocol == StreamProtocol.RTMPS ->
-                if (preferredRtmpFormat.equals("ts", ignoreCase = true)) "ts" else "flv"
+            protocol == StreamProtocol.RTMP || protocol == StreamProtocol.RTMPS -> "flv"
             protocol == StreamProtocol.FLV || cleanPath.endsWith(".flv") -> "flv"
             cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4s") -> "mp4"
             protocol == StreamProtocol.HLS -> "ts"
@@ -78,13 +79,12 @@ class StreamRecorderEngine(
         outputFile: File,
         onProgress: (bytesWritten: Long, elapsedMs: Long, speedBps: Long, segments: Int, statusText: String) -> Unit
     ): RecordingOutcome = withContext(Dispatchers.IO) {
-        val customUa = userAgent.trim()
-        val httpUa = customUa.ifBlank { "LiveStreamCatcher/1.2 (Android)" }
+        val httpUa = userAgent.trim().ifBlank { "LiveStreamCatcher/1.4 (Android)" }
         val startMs = System.currentTimeMillis()
         try {
             when {
                 protocol == StreamProtocol.RTMP || protocol == StreamProtocol.RTMPS ->
-                    recordWithFfmpeg(url, protocol, customUa, outputFile, startMs, onProgress)
+                    recordRtmpWithDataSource(url, protocol, outputFile, startMs, onProgress)
                 protocol == StreamProtocol.HLS || url.lowercase().contains(".m3u8") ->
                     recordHls(url, httpUa, outputFile, startMs, onProgress)
                 else ->
@@ -115,247 +115,175 @@ class StreamRecorderEngine(
         }
     }
 
-    private suspend fun recordWithFfmpeg(
+    /**
+     * Lightweight, ultra-low-power direct RTMP/RTMPS -> FLV recorder backed by Media3's
+     * built-in librtmp-jni (~92 KB). Writes raw FLV bytes straight to disk with 64 KB buffering
+     * and zero FFmpeg overhead.
+     */
+    @OptIn(UnstableApi::class)
+    private suspend fun recordRtmpWithDataSource(
         url: String,
         protocol: StreamProtocol,
-        customUserAgent: String,
         outputFile: File,
         startMs: Long,
         onProgress: (Long, Long, Long, Int, String) -> Unit
     ): RecordingOutcome {
         val protoLabel = protocol.displayName
-        val isHttpLike = url.startsWith("http://", ignoreCase = true) ||
-            url.startsWith("https://", ignoreCase = true)
-        val outputFormat = when (outputFile.extension.lowercase()) {
-            "ts" -> "mpegts"
-            "mp4" -> "mp4"
-            else -> "flv"
-        }
-
-        // NOTE: Never pass -user_agent for rtmp:// or rtmps:// — FFmpeg's RTMP demuxer
-        // rejects it immediately with "Option user_agent not found."
-        fun buildArgs(minimal: Boolean): Array<String> {
-            val args = mutableListOf(
-                "-y",
-                "-loglevel", "warning"
-            )
-            if (!minimal) {
-                args.addAll(listOf("-rw_timeout", "15000000"))
-                if (protocol == StreamProtocol.RTMP || protocol == StreamProtocol.RTMPS) {
-                    args.addAll(listOf("-rtmp_live", "any"))
-                }
-                if (isHttpLike && customUserAgent.isNotBlank()) {
-                    args.addAll(listOf("-user_agent", customUserAgent))
-                }
-                args.addAll(listOf("-fflags", "+discardcorrupt"))
-            }
-            args.addAll(
-                listOf(
-                    "-i", url,
-                    "-c", "copy",
-                    "-f", outputFormat,
-                    outputFile.absolutePath
-                )
-            )
-            return args.toTypedArray()
-        }
-
-        var useMinimalArgs = false
-        var attempt = 0
         val maxAttempts = 3
+        var attempt = 0
+        var totalBytes = outputFile.length()
+        var lastTickMs = startMs
+        var lastTickBytes = totalBytes
+        var currentSpeed = 0L
 
-        while (currentCoroutineContext().isActive && attempt < maxAttempts) {
-            attempt++
-            val statusPrefix = if (attempt == 1) {
-                "FFmpeg 正在连接 $protoLabel…"
-            } else {
-                "FFmpeg 重连中 ($attempt/$maxAttempts)…"
+        BufferedOutputStream(FileOutputStream(outputFile, true), 64 * 1024).use { fos ->
+            val buffer = ByteArray(64 * 1024)
+            while (currentCoroutineContext().isActive && attempt < maxAttempts) {
+                attempt++
+                val statusPrefix = if (attempt == 1) {
+                    "正在连接 $protoLabel…"
+                } else {
+                    "重连中 ($attempt/$maxAttempts)…"
+                }
+                onProgress(totalBytes, System.currentTimeMillis() - startMs, 0L, 0, statusPrefix)
+
+                val dataSource = RtmpDataSource()
+                val closed = AtomicBoolean(false)
+                fun safeClose() {
+                    if (closed.compareAndSet(false, true)) {
+                        try {
+                            dataSource.close()
+                        } catch (_: Throwable) {
+                            Unit
+                        }
+                    }
+                }
+
+                val cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]
+                    ?.invokeOnCompletion { safeClose() }
+
+                try {
+                    val dataSpec = DataSpec(Uri.parse(url))
+                    dataSource.open(dataSpec)
+
+                    var receivedAnyInAttempt = false
+                    while (currentCoroutineContext().isActive) {
+                        val read = dataSource.read(buffer, 0, buffer.size)
+                        if (read == C.RESULT_END_OF_INPUT || read < 0) {
+                            return RecordingOutcome(
+                                finalStatus = if (totalBytes > 0L) RecordingStatus.COMPLETED else RecordingStatus.FAILED,
+                                endReason = if (totalBytes > 0L) "直播已下播" else "$protoLabel 未收到音视频数据",
+                                bytesWritten = totalBytes,
+                                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                                streamWentOffline = true
+                            )
+                        }
+                        if (read == 0) continue
+
+                        fos.write(buffer, 0, read)
+                        totalBytes += read
+                        receivedAnyInAttempt = true
+
+                        val now = System.currentTimeMillis()
+                        val deltaMs = now - lastTickMs
+                        if (deltaMs >= 2000L) {
+                            currentSpeed = ((totalBytes - lastTickBytes) * 1000L / deltaMs).coerceAtLeast(0L)
+                            lastTickMs = now
+                            lastTickBytes = totalBytes
+                            onProgress(
+                                totalBytes,
+                                (now - startMs).coerceAtLeast(0L),
+                                currentSpeed,
+                                0,
+                                "$protoLabel 轻量直录中"
+                            )
+                        }
+                    }
+
+                    if (!currentCoroutineContext().isActive) {
+                        fos.flush()
+                        return RecordingOutcome(
+                            finalStatus = RecordingStatus.STOPPED,
+                            endReason = "手动停止",
+                            bytesWritten = totalBytes,
+                            durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                        )
+                    }
+                    if (receivedAnyInAttempt && totalBytes > 0L) {
+                        fos.flush()
+                        return RecordingOutcome(
+                            finalStatus = RecordingStatus.COMPLETED,
+                            endReason = "直播已下播",
+                            bytesWritten = totalBytes,
+                            durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                            streamWentOffline = true
+                        )
+                    }
+                } catch (c: CancellationException) {
+                    fos.flush()
+                    throw c
+                } catch (t: Throwable) {
+                    fos.flush()
+                    if (!currentCoroutineContext().isActive) {
+                        return RecordingOutcome(
+                            finalStatus = RecordingStatus.STOPPED,
+                            endReason = "手动停止",
+                            bytesWritten = totalBytes,
+                            durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                        )
+                    }
+                    val reason = mapRtmpErrorToChinese(t.localizedMessage.orEmpty(), protoLabel)
+                    if (totalBytes > 0L && attempt >= maxAttempts) {
+                        return RecordingOutcome(
+                            finalStatus = RecordingStatus.COMPLETED,
+                            endReason = "直播已下播或连接中断",
+                            bytesWritten = totalBytes,
+                            durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                            streamWentOffline = true
+                        )
+                    }
+                    if (attempt >= maxAttempts) {
+                        return RecordingOutcome(
+                            finalStatus = RecordingStatus.FAILED,
+                            endReason = reason,
+                            bytesWritten = totalBytes,
+                            durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                            streamWentOffline = true
+                        )
+                    }
+                } finally {
+                    cancelHandle?.dispose()
+                    safeClose()
+                }
+
+                delay(2500L)
             }
-            onProgress(outputFile.length(), System.currentTimeMillis() - startMs, 0L, 0, statusPrefix)
-
-            val runResult = executeFfmpegOnce(
-                args = buildArgs(minimal = useMinimalArgs),
-                protoLabel = protoLabel,
-                outputFile = outputFile,
-                startMs = startMs,
-                onProgress = onProgress
-            )
-
-            // If a specific FFmpeg build rejected an optional flag, immediately retry with minimal args
-            if (runResult.unknownOptionDetected && !useMinimalArgs) {
-                useMinimalArgs = true
-                attempt-- // Don't count option fallback against network retries
-                continue
-            }
-
-            if (runResult.outcome.finalStatus == RecordingStatus.STOPPED ||
-                runResult.outcome.finalStatus == RecordingStatus.COMPLETED ||
-                runResult.outcome.bytesWritten > 0L
-            ) {
-                return runResult.outcome
-            }
-
-            // Fail fast on deterministic offline / unsupported protocol errors
-            if (runResult.isTerminalOffline || attempt >= maxAttempts) {
-                return runResult.outcome
-            }
-
-            delay(2500L)
         }
 
         return RecordingOutcome(
-            finalStatus = if (outputFile.length() > 0L) RecordingStatus.COMPLETED else RecordingStatus.FAILED,
-            endReason = if (outputFile.length() > 0L) "直播已下播" else "无法连接 $protoLabel 直播流",
-            bytesWritten = outputFile.length(),
+            finalStatus = if (totalBytes > 0L) RecordingStatus.COMPLETED else RecordingStatus.FAILED,
+            endReason = if (totalBytes > 0L) "直播已下播" else "无法连接 $protoLabel 直播流",
+            bytesWritten = totalBytes,
             durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
             streamWentOffline = true
         )
     }
 
-    private data class FfmpegAttemptResult(
-        val outcome: RecordingOutcome,
-        val unknownOptionDetected: Boolean = false,
-        val isTerminalOffline: Boolean = false
-    )
-
-    private suspend fun executeFfmpegOnce(
-        args: Array<String>,
-        protoLabel: String,
-        outputFile: File,
-        startMs: Long,
-        onProgress: (Long, Long, Long, Int, String) -> Unit
-    ): FfmpegAttemptResult {
-        var lastTickMs = startMs
-        var lastTickBytes = outputFile.length()
-        var currentSpeed = 0L
-
-        return try {
-            suspendCancellableCoroutine { cont ->
-                val session = FFmpegKit.executeWithArgumentsAsync(
-                    args,
-                    { completedSession ->
-                        val wroteBytes = outputFile.length()
-                        val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-                        val rc = completedSession.returnCode
-                        val rawLog = completedSession.allLogsAsString.orEmpty()
-                        val lastErrLine = rawLog
-                            .lineSequence()
-                            .map { it.trim() }
-                            .lastOrNull { it.isNotEmpty() }
-                            .orEmpty()
-                        val lowerLog = rawLog.lowercase()
-
-                        val unknownOpt = lowerLog.contains("option ") && lowerLog.contains("not found")
-                        val terminalOffline = lowerLog.contains("stream not found") ||
-                            lowerLog.contains("netstream.play.streamnotfound") ||
-                            lowerLog.contains("protocol not found") ||
-                            lowerLog.contains("server returned 404") ||
-                            lowerLog.contains("server returned 403")
-
-                        val outcome = when {
-                            ReturnCode.isCancel(rc) -> RecordingOutcome(
-                                finalStatus = RecordingStatus.STOPPED,
-                                endReason = "手动停止",
-                                bytesWritten = wroteBytes,
-                                durationMs = durationMs
-                            )
-                            ReturnCode.isSuccess(rc) || wroteBytes > 0L -> RecordingOutcome(
-                                finalStatus = RecordingStatus.COMPLETED,
-                                endReason = "直播已下播",
-                                bytesWritten = wroteBytes,
-                                durationMs = durationMs,
-                                streamWentOffline = true
-                            )
-                            else -> RecordingOutcome(
-                                finalStatus = RecordingStatus.FAILED,
-                                endReason = mapFfmpegErrorToChinese(lastErrLine, protoLabel),
-                                bytesWritten = wroteBytes,
-                                durationMs = durationMs,
-                                streamWentOffline = terminalOffline || lowerLog.contains("timed out") || lowerLog.contains("refused")
-                            )
-                        }
-                        if (cont.isActive) {
-                            cont.resume(
-                                FfmpegAttemptResult(
-                                    outcome = outcome,
-                                    unknownOptionDetected = unknownOpt,
-                                    isTerminalOffline = terminalOffline
-                                )
-                            )
-                        }
-                    },
-                    null,
-                    { statistics ->
-                        val now = System.currentTimeMillis()
-                        val fileBytes = outputFile.length().coerceAtLeast(statistics.size)
-                        val deltaMs = (now - lastTickMs).coerceAtLeast(1L)
-                        if (deltaMs >= 800L) {
-                            currentSpeed = ((fileBytes - lastTickBytes) * 1000L / deltaMs).coerceAtLeast(0L)
-                            lastTickMs = now
-                            lastTickBytes = fileBytes
-                        }
-                        val fpsText = if (statistics.videoFps > 0.1f) {
-                            String.format(Locale.US, " · %.0ffps", statistics.videoFps)
-                        } else ""
-                        val bitrateText = if (statistics.bitrate > 1.0) {
-                            String.format(Locale.US, " · %.0f kbps", statistics.bitrate)
-                        } else ""
-                        onProgress(
-                            fileBytes,
-                            (now - startMs).coerceAtLeast(0L),
-                            currentSpeed,
-                            0,
-                            "FFmpeg $protoLabel 直录中$fpsText$bitrateText"
-                        )
-                    }
-                )
-
-                cont.invokeOnCancellation {
-                    try {
-                        FFmpegKit.cancel(session.sessionId)
-                    } catch (_: Throwable) {
-                        Unit
-                    }
-                }
-            }
-        } catch (t: Throwable) {
-            FfmpegAttemptResult(
-                outcome = RecordingOutcome(
-                    finalStatus = RecordingStatus.FAILED,
-                    endReason = "FFmpeg 组件初始化失败：${t.localizedMessage?.take(32) ?: "不支持"}",
-                    bytesWritten = outputFile.length(),
-                    durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-                ),
-                isTerminalOffline = true
-            )
-        }
-    }
-
-    private fun mapFfmpegErrorToChinese(rawErr: String, protoLabel: String): String {
+    private fun mapRtmpErrorToChinese(rawErr: String, protoLabel: String): String {
         val lower = rawErr.lowercase()
         return when {
-            lower.contains("option ") && lower.contains("not found") ->
-                "FFmpeg 参数不兼容（正在自动回退重试）"
-            lower.contains("stream not found") || lower.contains("netstream.play.streamnotfound") ->
-                "$protoLabel 直播间未开播或已下播"
-            lower.contains("connection refused") ->
-                "服务器拒绝连接（可能已下播或端口未开放）"
-            lower.contains("timed out") || lower.contains("timeout") ->
-                "连接超时，请检查网络/VPN 或稍后重试"
-            lower.contains("protocol not found") ->
-                "当前 FFmpeg 版本不支持 $protoLabel 协议"
-            lower.contains("403") ->
-                "源地址拒绝访问 (403)，可能签名已过期"
-            lower.contains("404") ->
-                "流地址不存在 (404)，可能已下播"
-            lower.contains("broken pipe") || lower.contains("connection reset") ->
+            lower.contains("timeout") || lower.contains("timed out") ->
+                "连接超时，请检查网络或稍后重试"
+            lower.contains("refused") ->
+                "服务器拒绝连接（可能已下播）"
+            lower.contains("failed to connect") || lower.contains("rtmp") ->
+                "$protoLabel 连接失败（可能未开播或地址已失效）"
+            lower.contains("reset") || lower.contains("broken pipe") ->
                 "网络连接被重置，请重试"
-            lower.contains("tls") || lower.contains("ssl") ->
+            lower.contains("ssl") || lower.contains("tls") ->
                 "TLS/SSL 安全握手失败"
-            lower.contains("end of file") || lower.contains("eof") ->
-                "服务端已断开连接（可能已下播）"
-            rawErr.isNotBlank() -> rawErr.take(56)
-            else -> "FFmpeg 无法连接 $protoLabel 直播流"
+            rawErr.isNotBlank() -> rawErr.take(52)
+            else -> "无法连接 $protoLabel 直播流（可能已下播）"
         }
     }
 
@@ -373,8 +301,8 @@ class StreamRecorderEngine(
         var consecutiveFailures = 0
         val maxRetries = 3
 
-        FileOutputStream(outputFile, true).use { fos ->
-            val buffer = ByteArray(32 * 1024)
+        BufferedOutputStream(FileOutputStream(outputFile, true), 64 * 1024).use { fos ->
+            val buffer = ByteArray(64 * 1024)
             while (currentCoroutineContext().isActive) {
                 try {
                     val request = Request.Builder()
@@ -432,7 +360,7 @@ class StreamRecorderEngine(
                                 totalBytes += read
                                 val now = System.currentTimeMillis()
                                 val deltaMs = now - lastTickMs
-                                if (deltaMs >= 1000L) {
+                                if (deltaMs >= 2000L) {
                                     currentSpeed = ((totalBytes - lastTickBytes) * 1000L / deltaMs).coerceAtLeast(0L)
                                     lastTickMs = now
                                     lastTickBytes = totalBytes
@@ -488,7 +416,7 @@ class StreamRecorderEngine(
         val maxConsecutiveErrors = 8
         val maxIdlePolls = 12
 
-        FileOutputStream(outputFile, true).use { fos ->
+        BufferedOutputStream(FileOutputStream(outputFile, true), 64 * 1024).use { fos ->
             while (currentCoroutineContext().isActive) {
                 val playlistText = fetchText(mediaPlaylistUrl, userAgent)
                 if (playlistText == null) {
@@ -601,7 +529,7 @@ class StreamRecorderEngine(
                     )
                 }
 
-                val waitMs = (targetDurationSec * 500L).coerceIn(1200L, 4500L)
+                val waitMs = (targetDurationSec * 700L).coerceIn(2000L, 6000L)
                 delay(waitMs)
             }
         }

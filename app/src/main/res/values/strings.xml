@@ -98,7 +98,7 @@
     <string name="msg_check_complete">检测完成：%1$d 条在线，%2$d 条离线</string>
     <string name="msg_share_received">已收到分享链接，可确认保存</string>
     <string name="msg_record_started">已开始后台录制，退出应用后也会持续直到下播</string>
-    <string name="msg_record_rtmp_started">已启动 FFmpeg 后台直录 RTMP/RTMPS，退出应用后仍会持续录制直到下播</string>
+    <string name="msg_record_rtmp_started">已启动轻量后台直录 RTMP/RTMPS，退出应用后仍会持续录制直到下播</string>
     <string name="msg_record_stopped">已停止录制，文件已保存到「录制下载」</string>
     <string name="msg_record_exported">已导出到系统下载目录：Download/LiveStreamCatcher</string>
     <string name="msg_record_export_failed">导出失败，请稍后重试</string>
@@ -148,7 +148,7 @@
     <string name="recordings_status_stopped">已停止</string>
     <string name="recordings_status_failed">已中断</string>
     <string name="recordings_storage_summary">本地占用 %1$s</string>
-    <string name="recordings_note_protocol">已内置 FFmpeg 引擎，支持 RTMP / RTMPS / HLS / HTTP-FLV 后台直录。划掉最近任务后台后前台服务会继续保持录制，系统重启后也会恢复未完成任务（Android 15+ 将推送提醒一键恢复）。注意：完全关机断电期间或手动「强行停止」时任何本地 App 都无法运行，如需关机不断录请使用云端服务器或 NAS 录播。</string>
+    <string name="recordings_note_protocol">已内置超轻量 RTMP / HLS / HTTP-FLV 后台直录引擎（约 90 KB 原生库，低内存低功耗）。划掉最近任务后台后前台服务会继续保持录制，系统重启后也会恢复未完成任务（Android 15+ 将推送提醒一键恢复）。注意：完全关机断电期间或手动「强行停止」时任何本地 App 都无法运行，如需关机不断录请使用云端服务器或 NAS 录播。</string>
     <string name="recordings_notification_channel">后台直播录制</string>
     <string name="recordings_notification_done_channel">录制完成通知</string>
     <string name="recordings_notification_subtext">实时录制中</string>
@@ -166,9 +166,9 @@
     <string name="recordings_floating_manage">管理全部</string>
     <string name="dialog_detected_meta">已从地址识别：%1$s</string>
     <string name="dialog_apply_detected">使用</string>
-    <string name="settings_ffmpeg_engine">FFmpeg 直录引擎</string>
-    <string name="settings_ffmpeg_ready">已就绪 · 支持 RTMP / RTMPS 后台直录与真在线探测</string>
-    <string name="settings_ffmpeg_unavailable">未初始化（仅 HLS / HTTP-FLV 直录可用）</string>
+    <string name="settings_ffmpeg_engine">轻量直录引擎 (librtmp)</string>
+    <string name="settings_ffmpeg_ready">已就绪 · 极致轻量化，支持 RTMP / RTMPS / HLS / FLV 后台直录与真在线探测</string>
+    <string name="settings_ffmpeg_unavailable">轻量直录引擎不可用</string>
     <string name="settings_rtmp_format">RTMP 默认录制格式</string>
     <string name="settings_rtmp_format_desc">FLV 兼容性好且崩溃可播放；TS 容错更强适合弱网</string>
     <string name="settings_backup_section">备份与恢复</string>

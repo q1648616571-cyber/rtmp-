@@ -122,6 +122,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.rtmp.RtmpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -211,11 +212,34 @@ fun PlayerScreen(
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     var playerSurfaceRef by remember { mutableStateOf<Surface?>(null) }
 
+    val loadControl = remember {
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                10_000, // minBufferMs
+                25_000, // maxBufferMs
+                2_000,  // bufferForPlaybackMs
+                4_000   // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
+    }
+
+    val okHttpClient = remember {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
     val exoPlayer = remember(stream.id, stream.url) {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
-            playbackParameters = PlaybackParameters(playbackSpeed)
-        }
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
+                playWhenReady = true
+                playbackParameters = PlaybackParameters(playbackSpeed)
+            }
     }
 
     fun pokeControls() {
@@ -229,14 +253,8 @@ fun PlayerScreen(
                 .createMediaSource(MediaItem.fromUri(fileUri))
         }
         val mediaItem = MediaItem.fromUri(stream.url)
-        val okHttpClient = OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
         val httpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient).apply {
-            val ua = stream.userAgent.ifBlank { "LiveStreamCatcher/1.0 (Android)" }
+            val ua = stream.userAgent.ifBlank { "LiveStreamCatcher/1.3 (Android)" }
             setUserAgent(ua)
         }
         return when (stream.protocolEnum) {
@@ -469,15 +487,8 @@ fun PlayerScreen(
         }
     }
 
-    val recPulseAlpha = if (activeRecording != null) {
-        val transition = rememberInfiniteTransition(label = "player_rec_pulse")
-        transition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-            label = "player_rec_alpha"
-        ).value
-    } else 1f
+    // Static REC indicator avoids continuous 60/120 Hz infinite animation drain during playback
+    val recPulseAlpha = 1f
 
     Box(
         modifier = Modifier

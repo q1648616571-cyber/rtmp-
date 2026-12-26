@@ -79,8 +79,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.StreamMetadataExtractor
 import com.example.data.StreamProtocol
 import com.example.data.StreamStatus
@@ -210,16 +215,21 @@ fun StreamCoverImage(
     contentDescription: String,
     modifier: Modifier = Modifier
 ) {
-    val coverFile = remember(coverPath) {
-        coverPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+    val coverBitmap by produceState<ImageBitmap?>(initialValue = null, coverPath) {
+        val path = coverPath?.takeIf { it.isNotBlank() }
+        value = if (path == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                decodeSampledBitmap(path, reqWidth = 480, reqHeight = 270)?.asImageBitmap()
+            }
+        }
     }
-    if (coverFile != null) {
-        AsyncImage(
-            model = coverFile,
+    if (coverBitmap != null) {
+        Image(
+            bitmap = coverBitmap!!,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
-            error = painterResource(id = R.drawable.img_default_cover_1798045630832),
-            placeholder = painterResource(id = R.drawable.img_default_cover_1798045630832),
             modifier = modifier
         )
     } else {
@@ -229,6 +239,30 @@ fun StreamCoverImage(
             contentScale = ContentScale.Crop,
             modifier = modifier
         )
+    }
+}
+
+private fun decodeSampledBitmap(path: String, reqWidth: Int, reqHeight: Int): android.graphics.Bitmap? {
+    return try {
+        val file = File(path)
+        if (!file.exists()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var inSampleSize = 1
+        if (bounds.outHeight > reqHeight || bounds.outWidth > reqWidth) {
+            val halfHeight = bounds.outHeight / 2
+            val halfWidth = bounds.outWidth / 2
+            while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+                inSampleSize *= 2
+            }
+        }
+        BitmapFactory.Options().apply {
+            this.inSampleSize = inSampleSize
+            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        }.let { opts -> BitmapFactory.decodeFile(path, opts) }
+    } catch (_: Throwable) {
+        null
     }
 }
 

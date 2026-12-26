@@ -216,36 +216,6 @@ fun SettingsScreen(
                     steps = 17,
                     modifier = Modifier.testTag("setting_timeout_slider")
                 )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-
-                Text(
-                    text = stringResource(R.string.settings_rtmp_format),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = stringResource(R.string.settings_rtmp_format_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    val formats = listOf("flv" to "FLV（默认）", "ts" to "TS（弱网高容错）")
-                    formats.forEachIndexed { idx, (fmt, label) ->
-                        SegmentedButton(
-                            selected = settings.preferredRtmpFormat == fmt,
-                            onClick = { onPreferredRtmpFormatChange(fmt) },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = formats.size),
-                            modifier = Modifier.testTag("setting_rtmp_format_$fmt")
-                        ) {
-                            Text(text = label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
             }
         }
 
@@ -487,32 +457,17 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.outlineVariant
                 )
 
-                val ffmpegVersion = androidx.compose.runtime.remember {
-                    try {
-                        com.arthenica.ffmpegkit.FFmpegKitConfig.getFFmpegVersion()
-                    } catch (_: Throwable) {
-                        null
-                    }
-                }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (!ffmpegVersion.isNullOrBlank()) {
-                            "${stringResource(R.string.settings_ffmpeg_engine)} ($ffmpegVersion)"
-                        } else {
-                            stringResource(R.string.settings_ffmpeg_engine)
-                        },
+                        text = stringResource(R.string.settings_ffmpeg_engine),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (!ffmpegVersion.isNullOrBlank()) {
-                            stringResource(R.string.settings_ffmpeg_ready)
-                        } else {
-                            stringResource(R.string.settings_ffmpeg_unavailable)
-                        },
+                        text = stringResource(R.string.settings_ffmpeg_ready),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

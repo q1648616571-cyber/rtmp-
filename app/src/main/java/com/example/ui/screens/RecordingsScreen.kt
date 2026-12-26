@@ -356,14 +356,6 @@ private fun ActiveRecordingCard(
     progress: ActiveRecordingProgress,
     onStopClick: () -> Unit
 ) {
-    val transition = rememberInfiniteTransition(label = "rec_blink")
-    val alpha by transition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "rec_dot_alpha"
-    )
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -400,7 +392,6 @@ private fun ActiveRecordingCard(
                             Box(
                                 modifier = Modifier
                                     .size(7.dp)
-                                    .alpha(alpha)
                                     .clip(CircleShape)
                                     .background(LiveCoral)
                             )

@@ -1,11 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -78,14 +73,6 @@ fun RecordingStatusFloatingWindow(
     val totalSpeed = remember(activeList) { activeList.sumOf { it.speedBytesPerSec } }
     val first = activeList.first()
 
-    val pulse = rememberInfiniteTransition(label = "float_rec_pulse")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "float_rec_alpha"
-    )
-
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -109,7 +96,6 @@ fun RecordingStatusFloatingWindow(
                 Box(
                     modifier = Modifier
                         .size(9.dp)
-                        .alpha(dotAlpha)
                         .clip(CircleShape)
                         .background(LiveCoral)
                 )

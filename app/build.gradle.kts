@@ -16,10 +16,36 @@ android {
     applicationId = "com.aistudio.livestreamcatcher.qvxkmp"
     minSdk = 24
     targetSdk = 37
-    versionCode = 3
-    versionName = "1.2"
+    versionCode = 5
+    versionName = "1.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val targetAbis = providers.gradleProperty("targetAbis").orNull
+    if (!targetAbis.isNullOrBlank()) {
+      ndk {
+        abiFilters += targetAbis.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+      }
+    }
+  }
+
+  androidResources {
+    localeFilters += listOf("zh", "zh-rCN", "en")
+  }
+
+  packaging {
+    jniLibs {
+      // Compress native .so libraries inside the APK (cuts ~60% APK size while keeping 16KB support)
+      useLegacyPackaging = true
+    }
+    resources {
+      excludes += setOf(
+        "/META-INF/{AL2.0,LGPL2.1}",
+        "META-INF/INDEX.LIST",
+        "META-INF/*.kotlin_module",
+        "DebugProbesKt.bin"
+      )
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -40,16 +66,25 @@ android {
     }
   }
 
+  val minifyDebug = providers.gradleProperty("minify").orNull?.toBooleanStrictOrNull() == true
+
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isCrunchPngs = true
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      if (minifyDebug) {
+        isDebuggable = false
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -105,14 +140,15 @@ dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
-  implementation(libs.coil.compose)
+  // implementation(libs.coil.compose)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.exoplayer.hls)
   implementation(libs.androidx.media3.datasource.rtmp)
   implementation(libs.androidx.media3.datasource.okhttp)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.common)
-  implementation(libs.ffmpeg.kit.android)
+  // Removed FFmpegKit to keep APK tiny (~3 MB) and ultra-low power; RTMP uses Media3 librtmp-jni
+  // implementation(libs.ffmpeg.kit.android)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

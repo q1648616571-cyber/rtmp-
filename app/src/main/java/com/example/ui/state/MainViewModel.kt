@@ -386,16 +386,16 @@ class MainViewModel(
     }
 
     fun refreshStaleStreamsOnResume() {
-        if (isBatchChecking.value) return
+        if (isBatchChecking.value || !settings.value.autoProbeOnAdd) return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val stale = streamRepository.getAllOnce().filter { stream ->
                 val lastChecked = stream.lastCheckedAt ?: 0L
-                val isStale = now - lastChecked > 90_000L
+                val isStale = now - lastChecked > 300_000L
                 isStale && (stream.statusEnum == StreamStatus.ONLINE || stream.statusEnum == StreamStatus.UNKNOWN)
             }
             if (stale.isEmpty()) return@launch
-            val semaphore = Semaphore(3)
+            val semaphore = Semaphore(2)
             val timeout = settings.value.probeTimeoutSeconds
             coroutineScope {
                 stale.map { stream ->
@@ -435,7 +435,7 @@ class MainViewModel(
             if (list.isEmpty()) return@launch
             isBatchChecking.value = true
             try {
-                val semaphore = Semaphore(4)
+                val semaphore = Semaphore(3)
                 val timeout = settings.value.probeTimeoutSeconds
                 var onlineCount = 0
                 var offlineCount = 0

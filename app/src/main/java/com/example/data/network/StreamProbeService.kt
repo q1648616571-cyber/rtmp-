@@ -1,12 +1,20 @@
 package com.example.data.network
 
-import com.arthenica.ffmpegkit.FFprobeKit
-import com.arthenica.ffmpegkit.ReturnCode
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.rtmp.RtmpDataSource
 import com.example.data.StreamMetadataExtractor
 import com.example.data.StreamMetadataInfo
 import com.example.data.StreamProtocol
 import com.example.data.StreamStatus
 import com.example.data.StreamUrlUtils
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit as JTimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -46,9 +54,9 @@ class StreamProbeService(
         val safeTimeout = timeoutSeconds.coerceIn(3, 20)
         val result = when (protocolHint) {
             StreamProtocol.RTMP ->
-                probeRtmpWithFfprobe(trimmed, defaultPort = 1935, useTls = false, userAgent, safeTimeout)
+                probeRtmpWithDataSource(trimmed, defaultPort = 1935, useTls = false, safeTimeout)
             StreamProtocol.RTMPS ->
-                probeRtmpWithFfprobe(trimmed, defaultPort = 443, useTls = true, userAgent, safeTimeout)
+                probeRtmpWithDataSource(trimmed, defaultPort = 443, useTls = true, safeTimeout)
             StreamProtocol.HLS, StreamProtocol.FLV, StreamProtocol.OTHER ->
                 probeHttpStream(trimmed, protocolHint, userAgent, safeTimeout)
         }
@@ -56,65 +64,59 @@ class StreamProbeService(
     }
 
     /**
-     * Real stream-level probe for RTMP/RTMPS using FFprobe so an open CDN port with no
-     * live broadcast is accurately reported as OFFLINE instead of falsely ONLINE.
+     * Lightweight real stream-level probe for RTMP/RTMPS using Media3's built-in RtmpDataSource
+     * (librtmp-jni, ~92 KB). Reads the initial FLV header and AMF0 onMetaData with strict timeout.
      */
-    private fun probeRtmpWithFfprobe(
+    @OptIn(UnstableApi::class)
+    private fun probeRtmpWithDataSource(
         url: String,
         defaultPort: Int,
         useTls: Boolean,
-        userAgent: String,
         timeoutSeconds: Int
     ): ProbeResult {
         val start = System.nanoTime()
         val protoLabel = if (useTls) "RTMPS" else "RTMP"
-        val rwTimeoutUs = (timeoutSeconds * 1_000_000L).toString()
-
-        fun buildProbeArgs(minimal: Boolean): Array<String> {
-            val args = mutableListOf(
-                "-v", "error"
-            )
-            if (!minimal) {
-                args.addAll(
-                    listOf(
-                        "-rw_timeout", rwTimeoutUs,
-                        "-analyzeduration", "2500000",
-                        "-probesize", "1048576"
-                    )
-                )
+        val dataSource = RtmpDataSource()
+        val closed = AtomicBoolean(false)
+        fun safeClose() {
+            if (closed.compareAndSet(false, true)) {
+                try {
+                    dataSource.close()
+                } catch (_: Throwable) {
+                    Unit
+                }
             }
-            args.addAll(
-                listOf(
-                    "-print_format", "json",
-                    "-show_format",
-                    "-show_streams",
-                    url
-                )
-            )
-            return args.toTypedArray()
         }
 
+        val executor = Executors.newSingleThreadExecutor()
         return try {
-            var session = FFprobeKit.executeWithArguments(buildProbeArgs(minimal = false))
-            var rawLogs = session.allLogsAsString.orEmpty()
-            if (!ReturnCode.isSuccess(session.returnCode) &&
-                rawLogs.contains("Option ", ignoreCase = true) &&
-                rawLogs.contains("not found", ignoreCase = true)
-            ) {
-                session = FFprobeKit.executeWithArguments(buildProbeArgs(minimal = true))
-                rawLogs = session.allLogsAsString.orEmpty()
-            }
-            val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
-            val rc = session.returnCode
-            val output = session.output.orEmpty()
+            val future = executor.submit<ProbeResult> {
+                dataSource.open(DataSpec(Uri.parse(url)))
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                var total = 0
+                val targetBytes = 8192
+                while (total < targetBytes) {
+                    val read = dataSource.read(buf, 0, minOf(buf.size, targetBytes - total))
+                    if (read == C.RESULT_END_OF_INPUT || read < 0) break
+                    if (read > 0) {
+                        out.write(buf, 0, read)
+                        total += read
+                    }
+                }
+                val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
+                val sample = out.toByteArray()
+                val isFlvMagic = sample.size >= 3 &&
+                    sample[0] == 'F'.code.toByte() &&
+                    sample[1] == 'L'.code.toByte() &&
+                    sample[2] == 'V'.code.toByte()
 
-            if (ReturnCode.isSuccess(rc) && output.contains("\"streams\"")) {
-                val meta = StreamMetadataExtractor.extractFromFfprobeJson(output)
-                val hasMediaStream = output.contains("\"codec_type\": \"video\"") ||
-                    output.contains("\"codec_type\":\"video\"") ||
-                    output.contains("\"codec_type\": \"audio\"") ||
-                    output.contains("\"codec_type\":\"audio\"")
-                if (hasMediaStream) {
+                if (sample.isNotEmpty() && (isFlvMagic || sample.size > 16)) {
+                    val meta = if (isFlvMagic) {
+                        StreamMetadataExtractor.extractFromFlvHeader(sample)
+                    } else {
+                        StreamMetadataInfo()
+                    }
                     val infoSuffix = meta.videoInfo?.let { " · $it" }.orEmpty()
                     ProbeResult(
                         status = StreamStatus.ONLINE,
@@ -126,46 +128,37 @@ class StreamProbeService(
                     ProbeResult(
                         status = StreamStatus.OFFLINE,
                         latencyMs = elapsedMs,
-                        detail = "$protoLabel 无有效音视频流（可能已下播）",
-                        metadata = meta
+                        detail = "$protoLabel 未收到有效直播流（可能已下播）"
                     )
                 }
-            } else {
-                val errLine = rawLogs
-                    .lineSequence()
-                    .map { it.trim() }
-                    .lastOrNull { it.isNotEmpty() && !it.startsWith("{") && !it.startsWith("}") }
-                    ?.take(56)
-                val friendlyReason = mapFfprobeOfflineReason(errLine, protoLabel)
-                ProbeResult(
-                    status = StreamStatus.OFFLINE,
-                    latencyMs = elapsedMs,
-                    detail = friendlyReason
-                )
             }
-        } catch (_: Throwable) {
-            // Only fallback if FFprobe native library cannot initialize on this runtime
-            probeTcpFallback(url, defaultPort, useTls, timeoutSeconds)
-        }
-    }
-
-    private fun mapFfprobeOfflineReason(rawError: String?, protoLabel: String): String {
-        val lower = rawError?.lowercase().orEmpty()
-        return when {
-            lower.contains("stream not found") || lower.contains("netstream.play.streamnotfound") ->
-                "$protoLabel 流不存在或已下播"
-            lower.contains("timed out") || lower.contains("timeout") ->
-                "$protoLabel 探测超时（可能已下播）"
-            lower.contains("connection refused") ->
-                "$protoLabel 连接被拒绝"
-            lower.contains("end of file") || lower.contains("eof") ->
-                "$protoLabel 已断开或已下播"
-            lower.contains("protocol not found") ->
-                "$protoLabel 协议不受当前 FFmpeg 支持"
-            lower.contains("404") || lower.contains("not found") ->
-                "$protoLabel 地址无效或已下播"
-            !rawError.isNullOrBlank() -> "$protoLabel 离线：$rawError"
-            else -> "$protoLabel 未检测到活动直播流"
+            future.get(timeoutSeconds.toLong(), JTimeUnit.SECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            safeClose()
+            val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
+            ProbeResult(
+                status = StreamStatus.OFFLINE,
+                latencyMs = elapsedMs,
+                detail = "$protoLabel 探测超时（可能已下播）"
+            )
+        } catch (t: Throwable) {
+            safeClose()
+            val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
+            val msg = t.cause?.localizedMessage ?: t.localizedMessage.orEmpty()
+            val lower = msg.lowercase()
+            when {
+                lower.contains("unsatisfiedlink") || lower.contains("noclassdef") ->
+                    probeTcpFallback(url, defaultPort, useTls, timeoutSeconds)
+                lower.contains("refused") ->
+                    ProbeResult(StreamStatus.OFFLINE, elapsedMs, "$protoLabel 连接被拒绝（可能已下播）")
+                lower.contains("timeout") || lower.contains("timed out") ->
+                    ProbeResult(StreamStatus.OFFLINE, elapsedMs, "$protoLabel 探测超时（可能已下播）")
+                else ->
+                    ProbeResult(StreamStatus.OFFLINE, elapsedMs, "$protoLabel 离线或未开播")
+            }
+        } finally {
+            safeClose()
+            executor.shutdownNow()
         }
     }
 

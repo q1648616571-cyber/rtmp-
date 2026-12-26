@@ -24,6 +24,7 @@ import com.example.data.repository.AppSettings
 import com.example.data.repository.PreferencesRepository
 import com.example.data.repository.RecordingRepository
 import com.example.data.repository.StreamRepository
+import com.example.data.storage.StreamBackupManager
 import com.example.service.StreamRecordService
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -314,6 +315,45 @@ class MainViewModel(
         }
     }
 
+    fun clearFailedRecordings() {
+        viewModelScope.launch {
+            val count = recordingRepository.clearFailedOrEmpty()
+            refreshRecordingStorageSize()
+            _events.emit(
+                UiEvent.ShowMessage(
+                    if (count > 0) appContext.getString(R.string.msg_cleared_failed_recordings, count)
+                    else appContext.getString(R.string.msg_no_failed_recordings)
+                )
+            )
+        }
+    }
+
+    fun retryRecordingFromHistory(recording: RecordingEntity) {
+        if (activeRecordings.value.containsKey(recording.streamId)) {
+            emitMessage("该直播间正在录制中")
+            return
+        }
+        val targetStream = StreamEntity(
+            id = recording.streamId,
+            name = recording.streamName,
+            url = recording.streamUrl,
+            protocol = recording.protocol,
+            userAgent = recording.userAgent
+        )
+        try {
+            StreamRecordService.startRecording(appContext, targetStream)
+            val proto = targetStream.protocolEnum
+            val msg = if (proto == StreamProtocol.RTMP || proto == StreamProtocol.RTMPS) {
+                appContext.getString(R.string.msg_record_rtmp_started)
+            } else {
+                appContext.getString(R.string.msg_record_started)
+            }
+            emitMessage(msg)
+        } catch (_: Exception) {
+            emitMessage("无法启动后台录制服务，请稍后重试")
+        }
+    }
+
     fun exportRecording(recording: RecordingEntity) {
         viewModelScope.launch {
             val ok = recordingRepository.exportToDownloads(recording)
@@ -532,6 +572,53 @@ class MainViewModel(
 
     fun setDefaultPlaybackSpeed(speed: Float) {
         viewModelScope.launch { preferencesRepository.setDefaultPlaybackSpeed(speed) }
+    }
+
+    fun setPreferredRtmpFormat(format: String) {
+        viewModelScope.launch { preferencesRepository.setPreferredRtmpFormat(format) }
+    }
+
+    fun exportStreamsBackupToUri(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val streams = streamRepository.getAllOnce()
+                val json = StreamBackupManager.encodeStreamsToJson(streams)
+                appContext.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                    it.write(json)
+                } ?: error("无法打开目标文件")
+                _events.emit(
+                    UiEvent.ShowMessage(
+                        appContext.getString(R.string.msg_backup_export_ok, streams.size)
+                    )
+                )
+            } catch (_: Exception) {
+                _events.emit(UiEvent.ShowMessage(appContext.getString(R.string.msg_backup_export_failed)))
+            }
+        }
+    }
+
+    fun importStreamsBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val raw = appContext.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+                val decoded = StreamBackupManager.decodeStreamsFromJson(raw)
+                if (decoded.isEmpty()) {
+                    _events.emit(UiEvent.ShowMessage(appContext.getString(R.string.msg_backup_import_empty)))
+                } else {
+                    val added = streamRepository.importBackupStreams(decoded)
+                    _events.emit(
+                        UiEvent.ShowMessage(
+                            appContext.getString(R.string.msg_backup_import_ok, added, decoded.size - added)
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+                _events.emit(UiEvent.ShowMessage(appContext.getString(R.string.msg_backup_import_empty)))
+            }
+        }
     }
 
     fun clearAllCovers() {

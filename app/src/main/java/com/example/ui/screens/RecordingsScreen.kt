@@ -23,11 +23,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -37,6 +41,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +91,8 @@ fun RecordingsScreen(
     storageSizeText: String,
     onStopStreamRecording: (Long) -> Unit,
     onStopAllClick: () -> Unit,
+    onRetryRecording: (RecordingEntity) -> Unit = {},
+    onClearFailedClick: () -> Unit = {},
     onPlayRecording: (RecordingEntity) -> Unit,
     onExportRecording: (RecordingEntity) -> Unit,
     onShareRecording: (RecordingEntity) -> Unit,
@@ -92,10 +100,18 @@ fun RecordingsScreen(
     modifier: Modifier = Modifier
 ) {
     var pendingDelete by remember { mutableStateOf<RecordingEntity?>(null) }
+    var selectedStatusFilter by remember { mutableStateOf<RecordingStatus?>(null) }
     val activeList = remember(activeRecordings) { activeRecordings.values.toList() }
-    val historyList = remember(recordings, activeRecordings) {
+    val rawHistoryList = remember(recordings, activeRecordings) {
         val activeIds = activeRecordings.values.map { it.recordingId }.toSet()
         recordings.filter { it.id !in activeIds }
+    }
+    val failedCount = remember(rawHistoryList) {
+        rawHistoryList.count { it.statusEnum == RecordingStatus.FAILED || it.fileSizeBytes <= 0L }
+    }
+    val historyList = remember(rawHistoryList, selectedStatusFilter) {
+        if (selectedStatusFilter == null) rawHistoryList
+        else rawHistoryList.filter { it.statusEnum == selectedStatusFilter }
     }
 
     LazyColumn(
@@ -190,18 +206,71 @@ fun RecordingsScreen(
         }
 
         // History section
-        if (historyList.isNotEmpty()) {
+        if (rawHistoryList.isNotEmpty()) {
             item {
-                Text(
-                    text = stringResource(R.string.recordings_section_history),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.recordings_section_history),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (failedCount > 0) {
+                        TextButton(
+                            onClick = onClearFailedClick,
+                            modifier = Modifier.testTag("recordings_clear_failed_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CleaningServices,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${stringResource(R.string.recordings_clear_failed)} ($failedCount)",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val chips = listOf(
+                        null to stringResource(R.string.recordings_filter_all),
+                        RecordingStatus.COMPLETED to stringResource(R.string.recordings_status_completed),
+                        RecordingStatus.STOPPED to stringResource(R.string.recordings_status_stopped),
+                        RecordingStatus.FAILED to stringResource(R.string.recordings_status_failed)
+                    )
+                    chips.forEach { (status, label) ->
+                        FilterChip(
+                            selected = selectedStatusFilter == status,
+                            onClick = { selectedStatusFilter = status },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("rec_filter_${status?.name?.lowercase() ?: "all"}")
+                        )
+                    }
+                }
             }
             items(historyList, key = { it.id }) { recording ->
                 RecordingHistoryCard(
                     recording = recording,
+                    onRetryClick = { onRetryRecording(recording) },
                     onPlayClick = { onPlayRecording(recording) },
                     onExportClick = { onExportRecording(recording) },
                     onShareClick = { onShareRecording(recording) },
@@ -210,7 +279,7 @@ fun RecordingsScreen(
             }
         }
 
-        if (activeList.isEmpty() && historyList.isEmpty()) {
+        if (activeList.isEmpty() && rawHistoryList.isEmpty()) {
             item {
                 Surface(
                     modifier = Modifier
@@ -394,6 +463,7 @@ private fun ActiveRecordingCard(
 @Composable
 private fun RecordingHistoryCard(
     recording: RecordingEntity,
+    onRetryClick: () -> Unit,
     onPlayClick: () -> Unit,
     onExportClick: () -> Unit,
     onShareClick: () -> Unit,
@@ -491,21 +561,55 @@ private fun RecordingHistoryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                FilledTonalButton(
-                    onClick = onPlayClick,
-                    enabled = fileExists,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("recording_play_button_${recording.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.action_play_internal))
+                if (fileExists) {
+                    FilledTonalButton(
+                        onClick = onPlayClick,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("recording_play_button_${recording.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_play_internal))
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onRetryClick,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = LiveCoralContainer,
+                            contentColor = LiveCoral
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("recording_retry_button_${recording.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.recordings_retry_record))
+                    }
+                }
+
+                if (fileExists) {
+                    IconButton(
+                        onClick = onRetryClick,
+                        modifier = Modifier.testTag("recording_retry_icon_${recording.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.recordings_retry_record),
+                            tint = LiveCoral
+                        )
+                    }
                 }
 
                 IconButton(

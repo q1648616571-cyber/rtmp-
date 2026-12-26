@@ -53,10 +53,15 @@ class StreamRecorderEngine(
         .followSslRedirects(true)
         .build()
 
-    fun pickOutputExtension(protocol: StreamProtocol, url: String): String {
+    fun pickOutputExtension(
+        protocol: StreamProtocol,
+        url: String,
+        preferredRtmpFormat: String = "flv"
+    ): String {
         val cleanPath = url.substringBefore('?').lowercase()
         return when {
-            protocol == StreamProtocol.RTMP || protocol == StreamProtocol.RTMPS -> "flv"
+            protocol == StreamProtocol.RTMP || protocol == StreamProtocol.RTMPS ->
+                if (preferredRtmpFormat.equals("ts", ignoreCase = true)) "ts" else "flv"
             protocol == StreamProtocol.FLV || cleanPath.endsWith(".flv") -> "flv"
             cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m4s") -> "mp4"
             protocol == StreamProtocol.HLS -> "ts"
@@ -73,16 +78,17 @@ class StreamRecorderEngine(
         outputFile: File,
         onProgress: (bytesWritten: Long, elapsedMs: Long, speedBps: Long, segments: Int, statusText: String) -> Unit
     ): RecordingOutcome = withContext(Dispatchers.IO) {
-        val ua = userAgent.ifBlank { "LiveStreamCatcher/1.1 (Android)" }
+        val customUa = userAgent.trim()
+        val httpUa = customUa.ifBlank { "LiveStreamCatcher/1.2 (Android)" }
         val startMs = System.currentTimeMillis()
         try {
             when {
                 protocol == StreamProtocol.RTMP || protocol == StreamProtocol.RTMPS ->
-                    recordWithFfmpeg(url, protocol, ua, outputFile, startMs, onProgress)
+                    recordWithFfmpeg(url, protocol, customUa, outputFile, startMs, onProgress)
                 protocol == StreamProtocol.HLS || url.lowercase().contains(".m3u8") ->
-                    recordHls(url, ua, outputFile, startMs, onProgress)
+                    recordHls(url, httpUa, outputFile, startMs, onProgress)
                 else ->
-                    recordProgressive(url, ua, outputFile, startMs, onProgress)
+                    recordProgressive(url, httpUa, outputFile, startMs, onProgress)
             }
         } catch (_: CancellationException) {
             RecordingOutcome(
@@ -112,51 +118,139 @@ class StreamRecorderEngine(
     private suspend fun recordWithFfmpeg(
         url: String,
         protocol: StreamProtocol,
-        userAgent: String,
+        customUserAgent: String,
         outputFile: File,
         startMs: Long,
         onProgress: (Long, Long, Long, Int, String) -> Unit
     ): RecordingOutcome {
         val protoLabel = protocol.displayName
+        val isHttpLike = url.startsWith("http://", ignoreCase = true) ||
+            url.startsWith("https://", ignoreCase = true)
         val outputFormat = when (outputFile.extension.lowercase()) {
             "ts" -> "mpegts"
             "mp4" -> "mp4"
             else -> "flv"
         }
 
-        val args = mutableListOf(
-            "-y",
-            "-loglevel", "warning",
-            "-rw_timeout", "15000000"
-        )
-        if (userAgent.isNotBlank()) {
-            args.add("-user_agent")
-            args.add(userAgent)
-        }
-        args.addAll(
-            listOf(
-                "-i", url,
-                "-c", "copy",
-                "-f", outputFormat,
-                outputFile.absolutePath
+        // NOTE: Never pass -user_agent for rtmp:// or rtmps:// — FFmpeg's RTMP demuxer
+        // rejects it immediately with "Option user_agent not found."
+        fun buildArgs(minimal: Boolean): Array<String> {
+            val args = mutableListOf(
+                "-y",
+                "-loglevel", "warning"
             )
+            if (!minimal) {
+                args.addAll(listOf("-rw_timeout", "15000000"))
+                if (protocol == StreamProtocol.RTMP || protocol == StreamProtocol.RTMPS) {
+                    args.addAll(listOf("-rtmp_live", "any"))
+                }
+                if (isHttpLike && customUserAgent.isNotBlank()) {
+                    args.addAll(listOf("-user_agent", customUserAgent))
+                }
+                args.addAll(listOf("-fflags", "+discardcorrupt"))
+            }
+            args.addAll(
+                listOf(
+                    "-i", url,
+                    "-c", "copy",
+                    "-f", outputFormat,
+                    outputFile.absolutePath
+                )
+            )
+            return args.toTypedArray()
+        }
+
+        var useMinimalArgs = false
+        var attempt = 0
+        val maxAttempts = 3
+
+        while (currentCoroutineContext().isActive && attempt < maxAttempts) {
+            attempt++
+            val statusPrefix = if (attempt == 1) {
+                "FFmpeg 正在连接 $protoLabel…"
+            } else {
+                "FFmpeg 重连中 ($attempt/$maxAttempts)…"
+            }
+            onProgress(outputFile.length(), System.currentTimeMillis() - startMs, 0L, 0, statusPrefix)
+
+            val runResult = executeFfmpegOnce(
+                args = buildArgs(minimal = useMinimalArgs),
+                protoLabel = protoLabel,
+                outputFile = outputFile,
+                startMs = startMs,
+                onProgress = onProgress
+            )
+
+            // If a specific FFmpeg build rejected an optional flag, immediately retry with minimal args
+            if (runResult.unknownOptionDetected && !useMinimalArgs) {
+                useMinimalArgs = true
+                attempt-- // Don't count option fallback against network retries
+                continue
+            }
+
+            if (runResult.outcome.finalStatus == RecordingStatus.STOPPED ||
+                runResult.outcome.finalStatus == RecordingStatus.COMPLETED ||
+                runResult.outcome.bytesWritten > 0L
+            ) {
+                return runResult.outcome
+            }
+
+            // Fail fast on deterministic offline / unsupported protocol errors
+            if (runResult.isTerminalOffline || attempt >= maxAttempts) {
+                return runResult.outcome
+            }
+
+            delay(2500L)
+        }
+
+        return RecordingOutcome(
+            finalStatus = if (outputFile.length() > 0L) RecordingStatus.COMPLETED else RecordingStatus.FAILED,
+            endReason = if (outputFile.length() > 0L) "直播已下播" else "无法连接 $protoLabel 直播流",
+            bytesWritten = outputFile.length(),
+            durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+            streamWentOffline = true
         )
+    }
 
+    private data class FfmpegAttemptResult(
+        val outcome: RecordingOutcome,
+        val unknownOptionDetected: Boolean = false,
+        val isTerminalOffline: Boolean = false
+    )
+
+    private suspend fun executeFfmpegOnce(
+        args: Array<String>,
+        protoLabel: String,
+        outputFile: File,
+        startMs: Long,
+        onProgress: (Long, Long, Long, Int, String) -> Unit
+    ): FfmpegAttemptResult {
         var lastTickMs = startMs
-        var lastTickBytes = 0L
+        var lastTickBytes = outputFile.length()
         var currentSpeed = 0L
-        var frameCount = 0
-
-        onProgress(0L, 0L, 0L, 0, "FFmpeg 正在连接 $protoLabel…")
 
         return try {
             suspendCancellableCoroutine { cont ->
                 val session = FFmpegKit.executeWithArgumentsAsync(
-                    args.toTypedArray(),
+                    args,
                     { completedSession ->
                         val wroteBytes = outputFile.length()
                         val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
                         val rc = completedSession.returnCode
+                        val rawLog = completedSession.allLogsAsString.orEmpty()
+                        val lastErrLine = rawLog
+                            .lineSequence()
+                            .map { it.trim() }
+                            .lastOrNull { it.isNotEmpty() }
+                            .orEmpty()
+                        val lowerLog = rawLog.lowercase()
+
+                        val unknownOpt = lowerLog.contains("option ") && lowerLog.contains("not found")
+                        val terminalOffline = lowerLog.contains("stream not found") ||
+                            lowerLog.contains("netstream.play.streamnotfound") ||
+                            lowerLog.contains("protocol not found") ||
+                            lowerLog.contains("server returned 404") ||
+                            lowerLog.contains("server returned 403")
 
                         val outcome = when {
                             ReturnCode.isCancel(rc) -> RecordingOutcome(
@@ -165,34 +259,29 @@ class StreamRecorderEngine(
                                 bytesWritten = wroteBytes,
                                 durationMs = durationMs
                             )
-                            ReturnCode.isSuccess(rc) || wroteBytes > 0L -> {
-                                val wentOffline = ReturnCode.isSuccess(rc) || wroteBytes > 0L
-                                RecordingOutcome(
-                                    finalStatus = RecordingStatus.COMPLETED,
-                                    endReason = "直播已下播",
-                                    bytesWritten = wroteBytes,
-                                    durationMs = durationMs,
-                                    streamWentOffline = wentOffline
-                                )
-                            }
-                            else -> {
-                                val err = completedSession.allLogsAsString
-                                    ?.lineSequence()
-                                    ?.map { it.trim() }
-                                    ?.lastOrNull { it.isNotEmpty() }
-                                    ?.take(52)
-                                    ?: "FFmpeg 无法连接 $protoLabel 直播流"
-                                RecordingOutcome(
-                                    finalStatus = RecordingStatus.FAILED,
-                                    endReason = err,
-                                    bytesWritten = wroteBytes,
-                                    durationMs = durationMs,
-                                    streamWentOffline = true
-                                )
-                            }
+                            ReturnCode.isSuccess(rc) || wroteBytes > 0L -> RecordingOutcome(
+                                finalStatus = RecordingStatus.COMPLETED,
+                                endReason = "直播已下播",
+                                bytesWritten = wroteBytes,
+                                durationMs = durationMs,
+                                streamWentOffline = true
+                            )
+                            else -> RecordingOutcome(
+                                finalStatus = RecordingStatus.FAILED,
+                                endReason = mapFfmpegErrorToChinese(lastErrLine, protoLabel),
+                                bytesWritten = wroteBytes,
+                                durationMs = durationMs,
+                                streamWentOffline = terminalOffline || lowerLog.contains("timed out") || lowerLog.contains("refused")
+                            )
                         }
                         if (cont.isActive) {
-                            cont.resume(outcome)
+                            cont.resume(
+                                FfmpegAttemptResult(
+                                    outcome = outcome,
+                                    unknownOptionDetected = unknownOpt,
+                                    isTerminalOffline = terminalOffline
+                                )
+                            )
                         }
                     },
                     null,
@@ -205,7 +294,6 @@ class StreamRecorderEngine(
                             lastTickMs = now
                             lastTickBytes = fileBytes
                         }
-                        frameCount = statistics.videoFrameNumber
                         val fpsText = if (statistics.videoFps > 0.1f) {
                             String.format(Locale.US, " · %.0ffps", statistics.videoFps)
                         } else ""
@@ -231,12 +319,43 @@ class StreamRecorderEngine(
                 }
             }
         } catch (t: Throwable) {
-            RecordingOutcome(
-                finalStatus = RecordingStatus.FAILED,
-                endReason = "FFmpeg 组件初始化失败：${t.localizedMessage?.take(32) ?: "不支持"}",
-                bytesWritten = outputFile.length(),
-                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+            FfmpegAttemptResult(
+                outcome = RecordingOutcome(
+                    finalStatus = RecordingStatus.FAILED,
+                    endReason = "FFmpeg 组件初始化失败：${t.localizedMessage?.take(32) ?: "不支持"}",
+                    bytesWritten = outputFile.length(),
+                    durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                ),
+                isTerminalOffline = true
             )
+        }
+    }
+
+    private fun mapFfmpegErrorToChinese(rawErr: String, protoLabel: String): String {
+        val lower = rawErr.lowercase()
+        return when {
+            lower.contains("option ") && lower.contains("not found") ->
+                "FFmpeg 参数不兼容（正在自动回退重试）"
+            lower.contains("stream not found") || lower.contains("netstream.play.streamnotfound") ->
+                "$protoLabel 直播间未开播或已下播"
+            lower.contains("connection refused") ->
+                "服务器拒绝连接（可能已下播或端口未开放）"
+            lower.contains("timed out") || lower.contains("timeout") ->
+                "连接超时，请检查网络/VPN 或稍后重试"
+            lower.contains("protocol not found") ->
+                "当前 FFmpeg 版本不支持 $protoLabel 协议"
+            lower.contains("403") ->
+                "源地址拒绝访问 (403)，可能签名已过期"
+            lower.contains("404") ->
+                "流地址不存在 (404)，可能已下播"
+            lower.contains("broken pipe") || lower.contains("connection reset") ->
+                "网络连接被重置，请重试"
+            lower.contains("tls") || lower.contains("ssl") ->
+                "TLS/SSL 安全握手失败"
+            lower.contains("end of file") || lower.contains("eof") ->
+                "服务端已断开连接（可能已下播）"
+            rawErr.isNotBlank() -> rawErr.take(56)
+            else -> "FFmpeg 无法连接 $protoLabel 直播流"
         }
     }
 

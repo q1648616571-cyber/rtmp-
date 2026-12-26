@@ -164,6 +164,22 @@ class StreamRepository(
         return added
     }
 
+    suspend fun importBackupStreams(streams: List<StreamEntity>): Int {
+        var added = 0
+        val existingNormalized = dao.getAllOnce()
+            .map { StreamUrlUtils.normalizeUrlForDedupe(it.url) }
+            .toMutableSet()
+
+        streams.forEach { incoming ->
+            val norm = StreamUrlUtils.normalizeUrlForDedupe(incoming.url)
+            if (existingNormalized.add(norm)) {
+                dao.insert(incoming.copy(id = 0L))
+                added++
+            }
+        }
+        return added
+    }
+
     suspend fun setFavorite(id: Long, favorite: Boolean) {
         dao.setFavorite(id, favorite)
     }

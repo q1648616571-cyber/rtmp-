@@ -155,14 +155,30 @@
     <string name="recordings_notification_view">查看进度</string>
     <string name="recordings_notification_open_list">打开录制列表</string>
     <string name="recordings_notification_stop_all">停止全部</string>
+    <string name="recordings_notification_retry">重试录制</string>
     <string name="recordings_notification_done_title">录制已结束：%1$s</string>
     <string name="recordings_notification_failed_title">录制中断：%1$s</string>
+    <string name="recordings_filter_all">全部</string>
+    <string name="recordings_clear_failed">清理中断</string>
+    <string name="recordings_retry_record">重新录制</string>
+    <string name="msg_cleared_failed_recordings">已清理 %1$d 条中断/空录制记录</string>
+    <string name="msg_no_failed_recordings">没有需要清理的中断记录</string>
     <string name="recordings_floating_manage">管理全部</string>
     <string name="dialog_detected_meta">已从地址识别：%1$s</string>
     <string name="dialog_apply_detected">使用</string>
     <string name="settings_ffmpeg_engine">FFmpeg 直录引擎</string>
     <string name="settings_ffmpeg_ready">已就绪 · 支持 RTMP / RTMPS 后台直录与真在线探测</string>
     <string name="settings_ffmpeg_unavailable">未初始化（仅 HLS / HTTP-FLV 直录可用）</string>
+    <string name="settings_rtmp_format">RTMP 默认录制格式</string>
+    <string name="settings_rtmp_format_desc">FLV 兼容性好且崩溃可播放；TS 容错更强适合弱网</string>
+    <string name="settings_backup_section">备份与恢复</string>
+    <string name="settings_backup_export">导出直播列表 (JSON)</string>
+    <string name="settings_backup_import">从备份恢复 (JSON)</string>
+    <string name="settings_backup_desc">备份名称、地址、收藏、备注和识别 ID，重装或换机可一键恢复（自动去重）。</string>
+    <string name="msg_backup_export_ok">已导出 %1$d 条直播源备份</string>
+    <string name="msg_backup_export_failed">导出备份失败，请重试</string>
+    <string name="msg_backup_import_ok">已恢复 %1$d 条直播源（跳过 %2$d 条重复）</string>
+    <string name="msg_backup_import_empty">未在文件中找到有效的直播源备份</string>
 
     <!-- Settings Screen -->
     <string name="settings_playback_section">播放与检测</string>

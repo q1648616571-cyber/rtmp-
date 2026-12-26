@@ -54,6 +54,15 @@ class RecordingRepository(
         dao.deleteById(recording.id)
     }
 
+    suspend fun clearFailedOrEmpty(): Int {
+        val list = dao.getFailedOrEmpty()
+        list.forEach { rec ->
+            storageManager.deleteFile(rec.filePath)
+            dao.deleteById(rec.id)
+        }
+        return list.size
+    }
+
     suspend fun exportToDownloads(recording: RecordingEntity): Boolean =
         storageManager.exportToDownloads(recording)
 

@@ -29,6 +29,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -134,12 +135,18 @@ class StreamRecordService : Service() {
         val recorder = app.container.streamRecorderEngine
         val recordingRepo = app.container.recordingRepository
         val streamRepo = app.container.streamRepository
+        val prefsRepo = app.container.preferencesRepository
 
-        val ext = recorder.pickOutputExtension(protocol, streamUrl)
-        val outputFile = storage.createRecordingFile(streamName, ext)
         val startedAtMs = System.currentTimeMillis()
 
         val job = serviceScope.launch {
+            val preferredFormat = try {
+                prefsRepo.settings.first().preferredRtmpFormat
+            } catch (_: Exception) {
+                "flv"
+            }
+            val ext = recorder.pickOutputExtension(protocol, streamUrl, preferredFormat)
+            val outputFile = storage.createRecordingFile(streamName, ext)
             val recordingId = recordingRepo.insert(
                 RecordingEntity(
                     streamId = streamId,
@@ -236,7 +243,11 @@ class StreamRecordService : Service() {
             jobs.remove(streamId)
             if (!keepResume) {
                 notifyFinished(
+                    streamId = streamId,
                     streamName = streamName,
+                    streamUrl = streamUrl,
+                    protocol = protocol,
+                    userAgent = userAgent,
                     reason = outcome.endReason,
                     bytes = outcome.bytesWritten,
                     durationMs = outcome.durationMs,
@@ -384,7 +395,11 @@ class StreamRecordService : Service() {
         .build()
 
     private fun notifyFinished(
+        streamId: Long,
         streamName: String,
+        streamUrl: String,
+        protocol: StreamProtocol,
+        userAgent: String,
         reason: String,
         bytes: Long,
         durationMs: Long,
@@ -403,7 +418,7 @@ class StreamRecordService : Service() {
         } else {
             reason
         }
-        val notification = NotificationCompat.Builder(this, CHANNEL_DONE)
+        val builder = NotificationCompat.Builder(this, CHANNEL_DONE)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
@@ -415,8 +430,38 @@ class StreamRecordService : Service() {
                 getString(R.string.recordings_notification_open_list),
                 buildOpenRecordingsPendingIntent(302)
             )
-            .build()
-        nm.notify((System.currentTimeMillis() and 0x7FFF).toInt() + 1000, notification)
+        if (isFailure) {
+            val retryIntent = Intent(this, StreamRecordService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_STREAM_ID, streamId)
+                putExtra(EXTRA_STREAM_NAME, streamName)
+                putExtra(EXTRA_STREAM_URL, streamUrl)
+                putExtra(EXTRA_PROTOCOL, protocol.name)
+                putExtra(EXTRA_USER_AGENT, userAgent)
+            }
+            val retryPending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    this,
+                    400 + (streamId and 0xFF).toInt(),
+                    retryIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else {
+                PendingIntent.getService(
+                    this,
+                    400 + (streamId and 0xFF).toInt(),
+                    retryIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+            builder.addAction(
+                android.R.drawable.ic_menu_rotate,
+                getString(R.string.recordings_notification_retry),
+                retryPending
+            )
+        }
+        // Deterministic ID per stream replaces old alerts instead of stacking duplicates
+        nm.notify(NOTIFICATION_ID_DONE_BASE + (streamId and 0x7FF).toInt(), builder.build())
     }
 
     private fun buildOpenRecordingsPendingIntent(requestCode: Int): PendingIntent {
@@ -488,6 +533,7 @@ class StreamRecordService : Service() {
         const val CHANNEL_ACTIVE = "stream_recording_active"
         const val CHANNEL_DONE = "stream_recording_done"
         private const val NOTIFICATION_ID_ACTIVE = 4100
+        private const val NOTIFICATION_ID_DONE_BASE = 5000
 
         const val ACTION_START = "com.example.action.RECORD_START"
         const val ACTION_RESUME_PENDING = "com.example.action.RECORD_RESUME_PENDING"

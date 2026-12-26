@@ -47,6 +47,9 @@ interface RecordingDao {
         endedAt: Long = System.currentTimeMillis()
     )
 
+    @Query("SELECT * FROM recordings WHERE status = 'FAILED' OR fileSizeBytes = 0")
+    suspend fun getFailedOrEmpty(): List<RecordingEntity>
+
     @Query("DELETE FROM recordings WHERE id = :id")
     suspend fun deleteById(id: Long)
 }

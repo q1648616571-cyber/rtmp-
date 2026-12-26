@@ -70,23 +70,40 @@ class StreamProbeService(
         val protoLabel = if (useTls) "RTMPS" else "RTMP"
         val rwTimeoutUs = (timeoutSeconds * 1_000_000L).toString()
 
-        val args = mutableListOf(
-            "-v", "error",
-            "-rw_timeout", rwTimeoutUs,
-            "-analyzeduration", "2500000",
-            "-probesize", "1048576",
-            "-print_format", "json",
-            "-show_format",
-            "-show_streams"
-        )
-        if (userAgent.isNotBlank()) {
-            args.add("-user_agent")
-            args.add(userAgent.trim())
+        fun buildProbeArgs(minimal: Boolean): Array<String> {
+            val args = mutableListOf(
+                "-v", "error"
+            )
+            if (!minimal) {
+                args.addAll(
+                    listOf(
+                        "-rw_timeout", rwTimeoutUs,
+                        "-analyzeduration", "2500000",
+                        "-probesize", "1048576"
+                    )
+                )
+            }
+            args.addAll(
+                listOf(
+                    "-print_format", "json",
+                    "-show_format",
+                    "-show_streams",
+                    url
+                )
+            )
+            return args.toTypedArray()
         }
-        args.add(url)
 
         return try {
-            val session = FFprobeKit.executeWithArguments(args.toTypedArray())
+            var session = FFprobeKit.executeWithArguments(buildProbeArgs(minimal = false))
+            var rawLogs = session.allLogsAsString.orEmpty()
+            if (!ReturnCode.isSuccess(session.returnCode) &&
+                rawLogs.contains("Option ", ignoreCase = true) &&
+                rawLogs.contains("not found", ignoreCase = true)
+            ) {
+                session = FFprobeKit.executeWithArguments(buildProbeArgs(minimal = true))
+                rawLogs = session.allLogsAsString.orEmpty()
+            }
             val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
             val rc = session.returnCode
             val output = session.output.orEmpty()
@@ -114,10 +131,10 @@ class StreamProbeService(
                     )
                 }
             } else {
-                val errLine = session.allLogsAsString
-                    ?.lineSequence()
-                    ?.map { it.trim() }
-                    ?.lastOrNull { it.isNotEmpty() && !it.startsWith("{") && !it.startsWith("}") }
+                val errLine = rawLogs
+                    .lineSequence()
+                    .map { it.trim() }
+                    .lastOrNull { it.isNotEmpty() && !it.startsWith("{") && !it.startsWith("}") }
                     ?.take(56)
                 val friendlyReason = mapFfprobeOfflineReason(errLine, protoLabel)
                 ProbeResult(

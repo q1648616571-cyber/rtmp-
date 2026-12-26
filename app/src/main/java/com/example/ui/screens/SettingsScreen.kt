@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -59,6 +61,9 @@ fun SettingsScreen(
     onAutoPipChange: (Boolean) -> Unit = {},
     onAutoProbeChange: (Boolean) -> Unit,
     onProbeTimeoutChange: (Int) -> Unit,
+    onPreferredRtmpFormatChange: (String) -> Unit = {},
+    onExportBackupClick: () -> Unit = {},
+    onImportBackupClick: () -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit,
     onClearCoversClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -211,6 +216,36 @@ fun SettingsScreen(
                     steps = 17,
                     modifier = Modifier.testTag("setting_timeout_slider")
                 )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Text(
+                    text = stringResource(R.string.settings_rtmp_format),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.settings_rtmp_format_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val formats = listOf("flv" to "FLV（默认）", "ts" to "TS（弱网高容错）")
+                    formats.forEachIndexed { idx, (fmt, label) ->
+                        SegmentedButton(
+                            selected = settings.preferredRtmpFormat == fmt,
+                            onClick = { onPreferredRtmpFormatChange(fmt) },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = formats.size),
+                            modifier = Modifier.testTag("setting_rtmp_format_$fmt")
+                        ) {
+                            Text(text = label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
         }
 
@@ -370,6 +405,56 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Backup & Restore Card
+        item {
+            SettingsCard(
+                title = stringResource(R.string.settings_backup_section),
+                icon = Icons.Filled.Backup
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_backup_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onExportBackupClick,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("setting_export_backup_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Backup,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(stringResource(R.string.settings_backup_export), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onImportBackupClick,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("setting_import_backup_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Restore,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(stringResource(R.string.settings_backup_import), maxLines = 1)
+                    }
                 }
             }
         }

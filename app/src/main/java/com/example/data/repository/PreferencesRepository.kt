@@ -22,7 +22,8 @@ data class AppSettings(
     val autoProbeOnAdd: Boolean = true,
     val probeTimeoutSeconds: Int = 6,
     val autoEnterPip: Boolean = true,
-    val defaultPlaybackSpeed: Float = 1.0f
+    val defaultPlaybackSpeed: Float = 1.0f,
+    val preferredRtmpFormat: String = "flv"
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -35,6 +36,7 @@ class PreferencesRepository(private val context: Context) {
         val PROBE_TIMEOUT_SECONDS = intPreferencesKey("probe_timeout_seconds")
         val AUTO_ENTER_PIP = booleanPreferencesKey("auto_enter_pip")
         val DEFAULT_PLAYBACK_SPEED = floatPreferencesKey("default_playback_speed")
+        val PREFERRED_RTMP_FORMAT = stringPreferencesKey("preferred_rtmp_format")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -49,7 +51,10 @@ class PreferencesRepository(private val context: Context) {
             autoProbeOnAdd = prefs[Keys.AUTO_PROBE_ON_ADD] ?: true,
             probeTimeoutSeconds = (prefs[Keys.PROBE_TIMEOUT_SECONDS] ?: 6).coerceIn(2, 20),
             autoEnterPip = prefs[Keys.AUTO_ENTER_PIP] ?: true,
-            defaultPlaybackSpeed = (prefs[Keys.DEFAULT_PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f)
+            defaultPlaybackSpeed = (prefs[Keys.DEFAULT_PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
+            preferredRtmpFormat = (prefs[Keys.PREFERRED_RTMP_FORMAT] ?: "flv")
+                .lowercase()
+                .takeIf { it == "ts" || it == "flv" } ?: "flv"
         )
     }
 
@@ -79,5 +84,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDefaultPlaybackSpeed(speed: Float) {
         context.dataStore.edit { it[Keys.DEFAULT_PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f) }
+    }
+
+    suspend fun setPreferredRtmpFormat(format: String) {
+        val safe = if (format.equals("ts", ignoreCase = true)) "ts" else "flv"
+        context.dataStore.edit { it[Keys.PREFERRED_RTMP_FORMAT] = safe }
     }
 }

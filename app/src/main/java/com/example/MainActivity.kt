@@ -315,6 +315,23 @@ private fun LiveStreamCatcherRoot(
         }
     }
 
+    // Zero-permission SAF launchers for JSON stream list backup & restore
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportStreamsBackupToUri(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importStreamsBackupFromUri(uri)
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
@@ -589,6 +606,8 @@ private fun LiveStreamCatcherRoot(
                             storageSizeText = uiState.recordingStorageSizeText,
                             onStopStreamRecording = viewModel::stopBackgroundRecording,
                             onStopAllClick = viewModel::stopAllRecordings,
+                            onRetryRecording = viewModel::retryRecordingFromHistory,
+                            onClearFailedClick = viewModel::clearFailedRecordings,
                             onPlayRecording = { rec ->
                                 navController.navigate("player_local/${rec.id}")
                             },
@@ -619,6 +638,13 @@ private fun LiveStreamCatcherRoot(
                             onAutoPipChange = viewModel::setAutoEnterPip,
                             onAutoProbeChange = viewModel::setAutoProbeOnAdd,
                             onProbeTimeoutChange = viewModel::setProbeTimeoutSeconds,
+                            onPreferredRtmpFormatChange = viewModel::setPreferredRtmpFormat,
+                            onExportBackupClick = {
+                                exportBackupLauncher.launch("livestream_catcher_backup.json")
+                            },
+                            onImportBackupClick = {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
                             onThemeModeChange = viewModel::setThemeMode,
                             onClearCoversClick = viewModel::clearAllCovers
                         )
